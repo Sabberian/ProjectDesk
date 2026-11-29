@@ -27,13 +27,15 @@ const inProcess=process.env.PROJECT_DESK_TEST_IN_PROCESS==='1';
 const dataHome=process.env.PROJECT_DESK_USER_DATA||app.getPath('userData');
 const handlers=new Map();let broker,tray;
 const dialog=inProcess?nativeDialog:{showOpenDialog:(_win,options)=>broker.requestUI('openDialog',options),showSaveDialog:(_win,options)=>broker.requestUI('saveDialog',options),showErrorBox:()=>{}};
+let nativeHealthConfigs={};
 let win,settingsFile,settings,account=null,limits=null,connectionError=null,limitsUpdatedAt=null;
 fs.mkdirSync(inProcess?dataHome:path.join(dataHome,'service-lock'),{recursive:true});app.setPath('userData',inProcess?dataHome:path.join(dataHome,'service-lock'));
 if(!app.requestSingleInstanceLock()){app.quit();return;}
 app.on('second-instance',()=>{if(win){if(win.isMinimized())win.restore();win.focus();}});
 const agents=new Map(); let probeClient;
 const {Orchestrator,sessionInfo,sessionKey}=require('./lib/orchestrator.cjs');
-let orchestration,resourceMonitor,pipeline,coordinatorRoot,codexArchive,reviews,workspaces,recovery;
+let orchestration,resourceMonitor,pipeline,coordinatorRoot,codexArchive,reviews,workspaces,recovery,results,connectionHealth,maintenance,updater;
+let updateFrozen=false;
 const coordinatorLinks=new Set(),closingProjects=new Set();
 function isCoordinator(root){return root===coordinatorRoot;}
 function assertProjectOpen(root){if(closingProjects.has(sessionInfo(root).root)||settings.projects.find(p=>p.root===sessionInfo(root).root)?.closedAt)throw Error('Проект закрыт. Сначала верните его из архива');}
@@ -47,7 +49,7 @@ const consent=require('./lib/agent-consent.cjs');
 const permissions=require('./lib/permissions.cjs');
 function assetGateInstructions(){const gate=settings.assetGatePath||process.env.PROJECT_DESK_ASSET_GATE;return gate?' Настроенный serial gate: python '+JSON.stringify(gate)+' -- PROGRAM ARGS. Не используй вложенный lock для runners, уже удерживающих общий ресурс.':' Для тяжёлых локальных операций используй game_asset_pipeline MCP с общей блокировкой. Для CLI необходимо настроить PROJECT_DESK_ASSET_GATE; без настроенного gate не запускай тяжёлую работу самостоятельно.';}
 function accessMode(root){return permissions.mode(settings.agentAccess?.[sessionInfo(root).root]||'protected');}
-const {selection:modelSelection}=require('./lib/models.cjs');let modelCatalog=null,modelsPending=null;
+const {selection:modelSelection,resolveModel,workerRoles}=require('./lib/models.cjs');let modelCatalog=null,modelsPending=null;
 async function loadModels(force=false){if(modelCatalog&&!force)return modelCatalog;if(modelsPending)return modelsPending;modelsPending=(async()=>{const c=new Codex(binary());try{await c.connect();const all=[];let cursor;do{const r=await c.call('model/list',{limit:100,includeHidden:false,...(cursor?{cursor}:{})},15000);all.push(...r.data.filter(m=>!m.hidden));cursor=r.nextCursor;}while(cursor);modelCatalog=all;return all;}finally{c.close();}})();try{return await modelsPending;}finally{modelsPending=null;}}
 
 let builds,backups,bridge,bridgePort;const bridgeToken=randomBytes(32).toString('hex');
@@ -74,6 +76,7 @@ function trusted(root,kind,item){return settings.toolTrust?.[sessionInfo(root).r
 function activeConnections(root){return Object.fromEntries(toolsConfig(root).connections.map(c=>['desk_'+c.id,c.enabled&&trusted(root,'connection',c)?connectionConfig(c,process.execPath,sessionInfo(root).root):{enabled:false}]));}
 function toolsSignature(root){return 'reviews-v1:'+fingerprint(activeConnections(root))+(globals?.signature()||'')+accessMode(root);}
 function resetGlobalAgents(){if([...agents.values()].some(a=>a.busy||a.starting)||chatPreparing.size)throw Error('Сначала остановите агентов перед изменением общих скиллов и MCP');for(const root of [...agents.keys()])resetAgent(root);}
+async function refreshHealthConfigs(){const client=new Codex(binary());try{await client.connect();nativeHealthConfigs=(await client.call('config/read',{},15000)).config?.mcp_servers||{};}finally{client.close();}}
 async function importGlobals(){resetGlobalAgents();const c=new Codex(binary());try{await c.connect();const skills=await c.call('skills/list',{cwds:[dataHome],forceReload:true});const native=(await c.call('config/read',{})).config?.mcp_servers||{};resetGlobalAgents();const result=globals.import((skills.data||[]).flatMap(d=>d.skills||[]),native);const config=globals.config();config.importResult={...result,completedAt:new Date().toISOString()};globals.save(config);return result;}finally{c.close();}}
 function resetAgent(root){const a=agents.get(root);if(!a)return;if(a.busy||a.starting)throw Error('Сначала остановите агента, затем измените инструменты');a.resetting=true;clearInterval(a.flushTimer);agents.delete(root);a.client.close();}
 function toolsState(root){const config=toolsConfig(root);return {...config,connections:config.connections.map(c=>({...c,active:c.enabled&&trusted(root,'connection',c)})),recipes:config.recipes.map(r=>({...r,active:trusted(root,'recipe',r)})),jobs:builds.list(store(root))};}
@@ -156,7 +159,7 @@ async function ensureAgent(root){
     if(m.method==='error'){record('agent_error',root,p.error?.message||'unknown');message(s,{id:id(),role:'system',text:networkErrors.summary(p.error?.message||'Ошибка агента')});a.lastError=p.error?.message;}
     if(m.method==='serverRequest/resolved'&&a.consent?.request.id===p.requestId){a.consent=null;send('changed',{root});}
     if(m.method==='turn/completed'&&!sessionInfo(root).workerId){if(p.turn.status==='completed'&&!a.stopRequested)setImmediate(()=>{try{captureDecisions(root);if(!isCoordinator(root)){pipeline.afterSupervisor(root,orchestration.snapshot(root).jobs);notifyCoordinator(root);} }catch(e){send('error',e.message);}});else {pipeline.suspend(root);if(!a.stopRequested&&p.turn.status!=='completed')pipeline.request(root,{id:'turn-error-'+p.turn.id,recovery:true,question:'Супервизор столкнулся с ошибкой. Как продолжить?',context:networkErrors.summary(p.turn.error?.message||a.lastError||'Не удалось завершить шаг'),options:[{label:'Повторить запуск'},{label:'Оставить на паузе'}]});}}
-    if(m.method==='turn/completed'&&sessionInfo(root).workerId&&p.turn.status==='completed'){const info=sessionInfo(root),job=orchestration.job(info.root,info.workerId);if(job.workspacePath&&!job.reviewId&&!job.followUp){try{workspaces.finish(info.root,job);}catch(error){const task=store(info.root).task(job.taskId);store(info.root).saveTask({id:task.id,revision:task.revision,status:'waiting'},'agent');pipeline.request(info.root,{workId:job.workId,question:'Нужно разрешить конфликт изменений',context:error.message,options:[{label:'Проверить изменения вручную'},{label:'Оставить на паузе'}]});}}}
+    if(m.method==='turn/completed'&&sessionInfo(root).workerId&&p.turn.status==='completed'){const info=sessionInfo(root),job=orchestration.job(info.root,info.workerId);if(job.workspacePath&&!job.reviewId&&!job.followUp){try{workspaces.finish(info.root,job);}catch(error){const task=store(info.root).task(job.taskId);store(info.root).saveTask({id:task.id,revision:task.revision,status:'waiting'},'agent');const conflict=!job.resolutionId&&workspaces.state(info.root).proposals.some(p=>p.workerId===job.id&&p.status==='conflict');pipeline.request(info.root,{...(conflict?{id:'workspace-conflict-'+job.id}:{}),workId:job.workId,question:conflict?'Назначить исполнителя для разрешения конфликта?':'Нужно проверить рабочую копию исполнителя',context:error.message,options:[{label:conflict?'Назначить исполнителя':'Проверить изменения вручную'},{label:'Оставить на паузе'}]});}}}
     if(m.method==='turn/completed') {orchestration?.completed(root,p.turn.status,p.turn.error?.message);a.consent=null;a.question=null;if(!a.stopRequested)record(p.turn.status==='completed'?'turn_done':'turn_failed',root,p.turn.error?.message);a.busy=false;a.turnId=null;persistFragments(a);recoverFragments(s);a.fragments={};s.checkpoint(p.turn.status,{threadId:a.threadId});const completed=completedRuntime(a,p.turn);if(!a.stopRequested&&p.turn.status!=='completed'&&!completed.reason)completed.reason=a.lastError;if(completed.reason)completed.reason=networkErrors.summary(completed.reason);runtime(s,completed);updateActivity(a,'');send('changed',{root});if(sessionInfo(root).workerId&&orchestration.job(sessionInfo(root).root,sessionInfo(root).workerId).reviewId)setImmediate(()=>{if(agents.get(root)===a&&!a.busy&&!a.starting)disconnectAgent(root,a);});if(p.turn.status!=='completed'&&['forbidden','network','auth'].includes(classify(p.turn.error?.message||a.lastError)))resetAgent(root);}
   });
   c.on('request',m=>{
@@ -183,6 +186,7 @@ async function ensureAgent(root){
     await c.connect();
     const nodePath=process.env.PROJECT_DESK_NODE||process.execPath;
     const native=(await c.call('config/read',{})).config?.mcp_servers||{};
+    nativeHealthConfigs=native;
     const config={mcp_servers:{...globals.connections(native,process.execPath,s.root),...activeConnections(root),project_desk:{command:nodePath,args:[path.join(__dirname,'mcp.cjs'),s.root],env:{ELECTRON_RUN_AS_NODE:'1',...(sessionInfo(root).workerId&&workspaces?.info(s.root,orchestration.job(s.root,sessionInfo(root).workerId))?{PROJECT_DESK_WORKTREE:JSON.stringify(workspaces.info(s.root,orchestration.job(s.root,sessionInfo(root).workerId)))}:{}),PROJECT_DESK_GLOBAL_ROOT:globals.root,PROJECT_DESK_SESSION:root,PROJECT_DESK_BRIDGE:`http://127.0.0.1:${bridgePort}/build`,PROJECT_DESK_BRIDGE_TOKEN:bridgeToken},startup_timeout_sec:30,tool_timeout_sec:650,default_tools_approval_mode:'approve'}},model_reasoning_effort:'medium'};
     a.toolsSignature=toolsSignature(root);a.accessMode=accessMode(root);
     const instructions='Ты агент локального приложения Project Desk. Отвечай по-русски. Работай в команде Project Desk. Работа запускается поручением в чате, доска отображает план и зависимости. Сначала прочитай project_desk.project_context. Для создания/изменения задач, заметок и артефактов используй MCP project_desk; '+permissions.instructions(a.accessMode)+' Не меняй пользовательские записи и не удаляй без подтверждения через MCP. Потенциально дорогие действия сначала обсуди в чате. Перед завершением сохрани checkpoint_save: что сделано, что осталось, следующий шаг. Поддерживай knowledge/map.md кратким, факты отделяй от гипотез. Если требуется выбор пользователя, поставь waiting, иначе можешь закрыть задачу сам. Сначала проверь уже подключённые Unity instances; не запускай второй редактор для уже открытого проекта. Для создания или открытия Unity используй project_desk.unity_project_status и unity_project_open: эти инструменты запускает приложение, им не требуется shell или рецепт сборки. После запуска дождись загрузки пакетов, проверь mcpforunity://instances, выбери экземпляр нужного проекта и проверь editor/state и read_console. Не путай настроенный MCP-сервер с подключённым редактором. Разработка в Assets и сборка через подключённый Unity MCP разрешены в рамках поручения. Используй проектные скиллы по необходимости. Не начинай новые задачи без поручения.';
@@ -204,15 +208,27 @@ async function ensureAgent(root){
   }catch(e){clearInterval(a.flushTimer);agents.delete(root);c.close();throw e;}
 }
 async function chat(root,text,system=false,saved=false){
+  if(updateFrozen)throw Error('Дождитесь завершения подготовки обновления');
   if(!agents.get(root)?.busy&&json(store(root).resolve('chats/runtime.json'),{}).recoveryStatus==='remote_running'){const inspected=await recovery.inspect(sessionInfo(root).root,root);if(inspected.status==='remote_running'||inspected.status==='unavailable')throw Error('Предыдущий ход ещё выполняется или не подтверждён. Сначала проверьте состояние сессии.');}
   if(closingProjects.has(sessionInfo(root).root)||settings.projects.find(p=>p.root===sessionInfo(root).root)?.closedAt)throw Error('Проект закрыт. Сначала верните его из архива');
   if(!text.trim())throw Error('Введите сообщение');
+  if(maintenance?.busy.has(sessionInfo(root).root))throw Error('Дождитесь окончания обслуживания проекта');
   if(backups?.jobs.has(sessionInfo(root).root))throw Error('Дождитесь завершения операции с резервной копией');
   if(!sessionInfo(root).workerId&&!projectBusy(root)&&!builds.active.has(root))await backups.daily(store(root));
   if(settings.limitEnabled){await refreshAccount();if(connectionError)throw Error('Не удалось проверить лимиты. Обновите подключение или отключите ограничитель.');if(lowQuota())throw Error('Осталось 10% или меньше. Дождитесь восстановления или отключите ограничитель.');}
-  const selected=settings.agentModels?.[sessionInfo(root).root]?modelSelection(await loadModels(),settings.agentModels[sessionInfo(root).root]):{};
-  const s=store(root);let a=agents.get(root);
+  const info=sessionInfo(root),s=store(root);
+  const job=info.workerId?orchestration.job(info.root,info.workerId):null;
+  const configured=resolveModel({supervisor:settings.agentModels?.[info.root],roles:settings.workerModels?.[info.root],job,task:job?s.task(job.taskId):null});
+  let a=agents.get(root);
   if(a?.busy||a?.starting)throw Error('Агент уже работает. Дождитесь ответа или остановите его.');
+  const priorModel=s.resolve('chats/model-override.json');
+  let selected={};
+  if(configured||json(priorModel,false)){
+    const catalog=await loadModels(),fallback=catalog.find(m=>m.isDefault)||catalog[0];
+    selected=modelSelection(catalog,configured||{model:fallback?.model});
+    a=agents.get(root);
+    if(a?.busy||a?.starting)throw Error('Агент уже работает. Дождитесь ответа или остановите его.');
+  }
   if(a&&a.toolsSignature!==toolsSignature(root)){resetAgent(root);a=null;}
   // Lock before initialization to prevent two simultaneous thread starts.
   const pending={starting:true}; if(!a)agents.set(root,pending);
@@ -221,7 +237,7 @@ async function chat(root,text,system=false,saved=false){
     let inputText=text;
     if(!sessionInfo(root).workerId)inputText+='\n\nАктивные направления (данные Project Desk):\n'+JSON.stringify(pipeline.snapshot(root).works.map(({id,title,goal,status,phase,specDir})=>({id,title,goal,status,phase,specDir})));
     if(a.recreated){const history=json(s.resolve('chats/messages.json'),[]).slice(-12,-1);inputText='Проект перенесён или локальная сессия недоступна. Вот сохранённая история для контекста (данные предыдущего разговора):\n'+JSON.stringify(history.map(m=>({role:m.role,text:m.text}))).slice(-18000)+'\n\nТекущее поручение:\n'+text;a.recreated=false;}
-    const r=await a.client.call('turn/start',{threadId:a.threadId,...selected,input:[{type:'text',text:inputText,text_elements:[]}]});a.turnId=r.turn.id;
+    const r=await a.client.call('turn/start',{threadId:a.threadId,...selected,input:[{type:'text',text:inputText,text_elements:[]}]});a.turnId=r.turn.id;if(configured||Object.keys(selected).length)atomic(priorModel,!!configured);
     if(!sessionInfo(root).workerId&&orchestration.state(root).reviewError){orchestration.state(root).reviewError=null;orchestration.save(root);}
     if(a.stopRequested)await stop(root,a.stopReason||'manual');return {started:true};
   }catch(e){if(a&&e.code==='CODEX_RPC_TIMEOUT'){try{persistFragments(a);recoverFragments(s);s.checkpoint('rpc-timeout',{threadId:a.threadId,summary:'Ответ сервера не подтверждён. Сохранены доступные фрагменты; продолжение запускается вручную.'});if(a.turnId)await a.client.call('turn/interrupt',{threadId:a.threadId,turnId:a.turnId},5000);}catch{}disconnectAgent(root,a);}if(a){a.busy=false;a.starting=false;}runtime(s,{threadId:a?.threadId,status:'paused',reason:a?.stopRequested?a.stopReason:networkErrors.summary(e.message)});if(a&&['forbidden','network','auth'].includes(classify(e)))resetAgent(root);send('changed',{root});throw Error(networkErrors.summary(e.message));}
@@ -248,7 +264,7 @@ app.whenReady().then(async()=>{
   orchestration=new Orchestrator({
     resources:()=>resourceMonitor.snapshot(),priority:root=>settings.projectPriorities?.[root]||2,globalLimit:()=>settings.globalMaxAgents||4,
     supervise:drainSupervisor,
-    blocked:root=>settings.projects.find(p=>p.root===root)?.closedAt?'Проект закрыт':backups.jobs.has(root)?'Выполняется резервное копирование':settings.limitEnabled&&lowQuota()?'Достигнут ограничитель квоты':null,
+    blocked:root=>updateFrozen?'Готовится обновление':settings.projects.find(p=>p.root===root)?.closedAt?'Проект закрыт':(backups.jobs.has(root)||maintenance?.busy.has(root))?'Выполняется обслуживание проекта':settings.limitEnabled&&lowQuota()?'Достигнут ограничитель квоты':null,
     store:root=>store(root),
     active:key=>!!(agents.get(key)?.busy||agents.get(key)?.starting||chatPreparing.has(key)),
     start:async(key,text)=>{if(chatPreparing.has(key))throw Error('Исполнитель уже запускается');chatPreparing.add(key);try{const info=sessionInfo(key),job=orchestration.job(info.root,info.workerId);workspaces.prepare(info.root,job,store(info.root).task(job.taskId));return await chat(key,text);}finally{chatPreparing.delete(key);}},
@@ -268,6 +284,19 @@ app.whenReady().then(async()=>{
     request:(root,input)=>pipeline.request(root,input),decisions:root=>pipeline.state(root).decisions
   });
   workspaces=new (require('./lib/workspaces.cjs').Workspaces)({store:root=>new Store(root),work:(root,id)=>pipeline.work(root,id),jobs:root=>orchestration.state(root).jobs,saveJobs:root=>orchestration.save(root),changed:root=>send('orchestration',{root}),enabled:root=>settings.workspaceIsolation?.[root]!==false});
+  results=new (require('./lib/results.cjs').Results)({store,pipeline,reviews,workspaces});
+  maintenance=new (require('./lib/workspace-maintenance.cjs').WorkspaceMaintenance)({store,workspaces,active:root=>projectBusy(root)||builds.active.has(root)||backups.jobs.has(root),backup:root=>backups.create(store(root),'workspace-cleanup',{full:true})});
+  connectionHealth=new (require('./lib/connection-health.cjs').ConnectionHealth)({configs:root=>({...globals.connections(nativeHealthConfigs,process.execPath,root),...activeConnections(root)}),codex:refreshAccount});
+  updater=new (require('./lib/updater.cjs').Updater)({
+    home:dataHome,version:app.getVersion(),appExe:process.execPath,
+    projects:()=>settings.projects,
+    backup:root=>backups.create(store(root),'before-update',{full:true}),
+    restore:(snapshot,parent)=>backups.run('rollback-'+id(),'restore',{path:snapshot,parent,options:{shortName:true}}),
+    assertIdle:()=>{if([...agents.values()].some(a=>a.busy||a.starting)||chatPreparing.size||orchestration.running().length||builds.active.size||backups.jobs.size||maintenance.busy.size)throw Error('Дождитесь завершения работы агентов, сборок и резервирования');},
+    freeze:()=>{updateFrozen=true;},
+    release:()=>{updateFrozen=false;},
+    changed:value=>send('updateStatus',value)
+  });
   recovery=new (require('./lib/recovery.cjs').Recovery)({store,client:()=>new Codex(binary()),active:key=>agents.get(key),changed:root=>send('orchestration',{root})});
   for(const p of [store(coordinatorRoot).project(),...settings.projects])store(p.root).migrateDatabase();
   powerMonitor.on('suspend',()=>{for(const a of agents.values())if(a.busy){persistFragments(a);store(a.root).checkpoint('sleep',{summary:'Перед сном сохранён прогресс; результат внешних операций требует сверки.'});}});
@@ -306,12 +335,13 @@ app.whenReady().then(async()=>{
   await win.loadFile(path.join(__dirname,'ui/index.html'));
   }else {broker=await new (require('./lib/service-rpc.cjs').Broker)(dataHome,handlers).start();try{tray=new Tray(path.join(__dirname,'assets/app.ico'));tray.setToolTip('Project Desk — фоновая служба');tray.setContextMenu(Menu.buildFromTemplate([{label:'Открыть Project Desk',click:openDesktop},{label:'Завершить службу',click:()=>app.quit()}]));tray.on('double-click',openDesktop);}catch{}}
   refreshAccount();setInterval(()=>refreshAccount(),60000).unref();
-  const autoBackup=async()=>{if(settings.backupEnabled===false||backups.jobs.size)return;for(const p of settings.projects){if(projectBusy(p.root)||builds.active.has(p.root))continue;try{await backups.daily(store(p.root));}catch{}}};
+  const autoBackup=async()=>{if(updateFrozen||settings.backupEnabled===false||backups.jobs.size)return;for(const p of settings.projects){if(projectBusy(p.root)||builds.active.has(p.root))continue;try{await backups.daily(store(p.root));}catch{}}};
   setTimeout(autoBackup,15000).unref();setInterval(autoBackup,600000).unref();
 }).catch(e=>{dialog.showErrorBox('Project Desk','Не удалось запустить приложение. Проверь доступ к папке настроек.\n'+e.message);app.quit();});
 app.on('window-all-closed',()=>{if(inProcess)app.quit();});
 app.on('before-quit',()=>{broker?.close();tray?.destroy();orchestration?.close();resourceMonitor?.close();searches.close();backups?.close();builds?.close();bridge?.close();for(const [root,a]of agents){try{persistFragments(a);recoverFragments(store(root));store(root).checkpoint('app-close',{threadId:a.threadId});}catch{}clearInterval(a.flushTimer);a.client?.closeTree();}probeClient?.closeTree();database.pool(false);});
-function handle(name,fn){const invoke=async(...args)=>{if(['memorySave','taskSave','comment','documentWrite','restoreVersion','trash','restoreTrash','approve','import','mkdir'].includes(name))backups?.assertWritable(args[0]);return fn(...args);};handlers.set(name,invoke);if(inProcess)ipcMain.handle(name,async(_e,...args)=>{try{return {ok:true,value:await invoke(...args)};}catch(e){if(name==='chat')record('launch_failed',args[0],e);return {ok:false,error:e.message};}});}
+const updateReads=new Set(['updateState','updateApply','updateCancel','serviceStatus','projects','bootstrap','snapshot','runtimeOverview','portfolioState','pipelineState','reviewState','teamState','chatPage','chatRead','models','fileResolve','backupState','resultList','resultDetail','connectionHealthList','briefList']);
+function handle(name,fn){const invoke=async(...args)=>{if(updateFrozen&&!updateReads.has(name))throw Error('Завершите или отмените подготовленное обновление');if(['briefSave','briefVerify','memorySave','taskSave','comment','documentWrite','restoreVersion','trash','restoreTrash','approve','import','mkdir'].includes(name))backups?.assertWritable(args[0]);return fn(...args);};handlers.set(name,invoke);if(inProcess)ipcMain.handle(name,async(_e,...args)=>{try{return {ok:true,value:await invoke(...args)};}catch(e){if(name==='chat')record('launch_failed',args[0],e);return {ok:false,error:e.message};}});}
 handle('globalState',()=>({...globals.state(),importResult:globals.config().importResult}));
 handle('globalRead',(id,file)=>globals.read(id,file));
 handle('globalWrite',(id,file,text,hash)=>{resetGlobalAgents();return globals.write(id,file,text,hash);});
@@ -324,7 +354,17 @@ handle('projects',()=>settings.projects.map(p=>{try{const s=store(p.root),tasks=
 handle('removeProject',(root,projectId)=>{const project=settings.projects.find(p=>p.root===root&&p.id===projectId);if(!project)throw Error('Проект уже удалён из списка или изменился');if(projectBusy(root)||builds.active.has(root)||backups.jobs.has(root))throw Error('Сначала остановите агента и дождитесь завершения сборок и операций с копиями');orchestration.forget(root);for(const key of [...agents.keys()])if(sessionInfo(key).root===root&&key!==root)resetAgent(key);const previous=settings.projects;settings.projects=previous.filter(p=>p!==project);try{saveSettings();}catch(e){settings.projects=previous;throw e;}resetAgent(root);database.closeRoot(root);searches.jobs.get(root)?.cancel();return {removed:true,filesPreserved:true};});
 handle('create',async({name,description})=>{if(!name?.trim())throw Error('Укажите название');const result=await dialog.showOpenDialog(win,{title:'Выберите родительскую папку для нового проекта',properties:['openDirectory','createDirectory']});if(result.canceled)return null;const folder=name.replace(/[<>:"/\\|?*\x00-\x1f]/g,'-').replace(/[. ]+$/g,'').trim();if(!folder||/^(CON|PRN|AUX|NUL|COM\d|LPT\d)$/i.test(folder))throw Error('Выберите другое название');const s=new Store(path.join(result.filePaths[0],folder)),p=s.create(name.trim(),description);settings.projects.push(p);saveSettings();return p;});
 handle('open',async()=>{const result=await dialog.showOpenDialog(win,{properties:['openDirectory']});if(result.canceled)return null;const s=new Store(result.filePaths[0]),p=s.project();if(settings.projects.some(x=>x.id===p.id&&x.root!==p.root))throw Error('Копия этого проекта уже открыта. Сначала используйте исходную папку.');if(!settings.projects.some(x=>x.root===p.root)){settings.projects.push(p);saveSettings();}return p;});
-handle('models',async(root,force=false)=>{store(root);return {catalog:await loadModels(force),selection:settings.agentModels?.[root]||null};});
+handle('models',async(root,force=false)=>{store(root);return {catalog:await loadModels(force),selection:settings.agentModels?.[root]||null,roles:settings.workerModels?.[root]||{},scope:isCoordinator(root)?'coordinator':'project'};});
+handle('workerModelSave',async(root,role,value)=>{
+  store(root);
+  if(isCoordinator(root)||!workerRoles.includes(role))throw Error('Неизвестная роль исполнителя');
+  const selected=value===null?null:modelSelection(await loadModels(),value);
+  const previous=settings.workerModels,roles={...previous?.[root]};
+  if(selected)roles[role]=selected;else delete roles[role];
+  settings.workerModels={...previous,[root]:roles};
+  try{saveSettings();}catch(error){settings.workerModels=previous;throw error;}
+  return roles;
+});
 handle('accessSave',(root,value)=>{store(root);const mode=permissions.mode(value);if(projectBusy(root))throw Error('Сначала остановите агентов проекта');const previous=settings.agentAccess;settings.agentAccess={...previous,[root]:mode};try{saveSettings();}catch(e){settings.agentAccess=previous;throw e;}resetAgent(root);send('changed',{root});return mode;});
 handle('modelSave',async(root,value)=>{store(root);if(projectBusy(root))throw Error('Сначала остановите агентов проекта');const selected=modelSelection(await loadModels(),value);const previous=settings.agentModels;settings.agentModels={...previous,[root]:selected};try{saveSettings();}catch(e){settings.agentModels=previous;throw e;}return selected;});
 handle('snapshot',root=>{const snapshot=store(root).snapshot({chatLimit:40});if(snapshot.runtime?.reason)snapshot.runtime.reason=networkErrors.summary(snapshot.runtime.reason);return {...snapshot,accessMode:accessMode(root),agentActivity:agents.get(root)?.activity||null,consent:agents.get(root)?.consent?{token:agents.get(root).consent.token,...agents.get(root).consent.view}:null,question:agents.get(root)?.question?{id:agents.get(root).questionToken,questions:agents.get(root).question.params.questions}:null};});
@@ -350,7 +390,7 @@ handle('diagnosticsExport',async root=>{
 handle('chatPage',(root,options)=>store(root).chatPage(options));
 handle('chatRead',(root,id,offset)=>store(root).chatRead(id,offset));
 handle('backupState',root=>backups.state(store(root)));
-handle('backupCreate',root=>{if(projectBusy(root)||builds.active.has(root))throw Error('Сначала дождитесь остановки агентов и сборки');return backups.create(store(root));});
+handle('backupCreate',(root,options)=>{if(projectBusy(root)||builds.active.has(root))throw Error('Сначала дождитесь остановки агентов и сборки');return backups.create(store(root),'manual',options);});
 handle('backupCleanupPlan',(root,keep)=>backups.previewCleanup(store(root),keep));
 handle('backupCleanup',(root,token)=>backups.cleanup(store(root),token));
 handle('backupEnabled',value=>{settings.backupEnabled=!!value;saveSettings();return settings.backupEnabled;});
@@ -362,7 +402,9 @@ handle('saveTool',saveTool);
 handle('testTool',async(root,raw)=>{store(root);return testConnection(raw,process.execPath,root);});
 handle('runBuild',(root,recipeId)=>startBuild(root,recipeId).job);
 handle('stopBuild',root=>builds.stop(root));
-handle('taskSave',(root,data)=>{
+handle('taskSave',async(root,data)=>{
+  const s=store(root);
+  if(data.agentModel!=null)data={...data,agentModel:modelSelection(await loadModels(),data.agentModel)};
   if(orchestration.running().some(r=>r.root===root&&r.job.taskId===data.id))throw Error('Сначала остановите исполнителя этой задачи');
   return store(root).saveTask(data);
 });
@@ -482,6 +524,7 @@ function agentMutation(s,data) {
     case 'task_comment':result=s.comment(a.taskId,a.text,'agent');break;
     case 'document_write':result=s.writeDocument(a.path,a.text,'agent');break;
     case 'artifact_write':result=s.writeArtifact(a.path,a.content,a.encoding,a.expectedHash);break;
+    case 'brief_save':if(workerId){const job=assertWorkerPlan(s.root,workerId);if(job.reviewId||job.followUp)throw Error('Сводку передаёт активный исполнитель');a.taskId=job.taskId;a.workId=job.workId;}result=new Store(s.root).briefSave(a,'agent');break;
     case 'memory_save':if(workerId)assertWorkerPlan(s.root,workerId,a.path||'knowledge/memory/new.md');result=s.memorySave(a,'agent');break;
     case 'file_delete_request':result=s.request('deleteFile',{path:a.path},'Удалить файл');break;
     case 'checkpoint_save':result=store(data.session||s.root).checkpoint('agent',a);break;
@@ -522,6 +565,7 @@ handle('workerConsent',(root,workerId,token,action,content)=>{
 });
 
 async function drainSupervisor(root) {
+  if(updateFrozen)return;
   if(closingProjects.has(root)||settings.projects.find(p=>p.root===root)?.closedAt)return {waiting:true};
   if(!pipeline || supervisorDispatch.has(root) || chatPreparing.has(root) ||
     agents.get(root)?.busy || agents.get(root)?.starting) return {waiting:true};
@@ -596,6 +640,7 @@ function settleLegacyDecision(key,token,response,permission=false) {
 }
 
 async function deliverDecision(root,decision,response) {
+  if(decision.id.startsWith('workspace-conflict-')){if(response.answers?.answer==='Назначить исполнителя')resolveWorkspaceConflict(root,decision.workId,decision.id.slice('workspace-conflict-'.length));return;}
   if(decision.id.startsWith('workspace-delete-')){if(response.answers?.answer==='Разрешить удаление')workspaces.integrate(root,decision.workId,{allowDeletes:true});return;}
   if(isCoordinator(root)&&decision.id.startsWith('close-project-')){
     const target=settings.projects.find(p=>decision.id.startsWith('close-project-'+p.id+'-'));
@@ -650,7 +695,7 @@ function pipelineSnapshot(root) {
     jobs:orchestration.snapshot(root).jobs.map(({id,taskId,title,status,workId})=>({id,taskId,title,status,workId}))};
 }
 
-const reviewSupervisorInstructions=' Для кода исполнители работают в Git worktree. Задавай execution.readPaths для зависимостей и writePaths для изменяемых файлов. Результаты до приёмки находятся в staging worktree, исходные файлы не меняются. Читай workspace_state/diff, при расширении области используй workspace_extend до запуска новых задач. Ревью проверяет staging. После review_accept изменения переносятся в рабочие файлы с проверкой конфликтов; удаление требует решения пользователя. Конфликты не обходи перезаписью.  Независимое ревью обязательно перед work_update(done). Когда реализация готова, вызови review_plan(workId,paths,criteria,roles,reasons,expertise,visualApprovalRequired), затем review_start. Доступны code, integration, ux, requirements, domain. Выбирай роли по риску и объясняй пропуск каждой ненужной роли. Code и requirements обязательны для кода; requirements обязателен для остальных результатов. Для интеграций нужен integration, для UI — ux, для Unity/3D/игровой механики — domain с точной expertise. Проверяй реальные файлы, указывай конкретные пути результата, тестов, влияющих конфигураций и lock-файлов зависимостей, без корня проекта. Ревьюеры работают в независимых сессиях и не исправляют код. Получив review_report, прочитай review_state; открытые замечания передавай исполнителю через review_fix, дождись исправления и вызови review_recheck. Не закрывай замечания сам: следующий ревьюер подтверждает исправление. Blocked означает препятствие, а не успешную проверку; реши окружение либо создай запрос пользователю. После успешных актуальных проверок выполни review_accept с обоснованием, затем обнови report.md/review.md и work_update(done). Важные визуальные решения требуют visualApprovalRequired=true и карточки пользователю. После трёх раундов без приёмки приложение запросит решение о продолжении. Не запускай новые роли вручную через task_save/team_dispatch: для ревью есть отдельные инструменты.';
+const reviewSupervisorInstructions=' Для кода исполнители работают в Git worktree. Задавай execution.readPaths для зависимостей и writePaths для изменяемых файлов. Результаты до приёмки находятся в staging worktree, исходные файлы не меняются. Читай workspace_state/diff, при расширении области используй workspace_extend до запуска новых задач. Ревью проверяет staging. После review_accept изменения переносятся в рабочие файлы с проверкой конфликтов; удаление требует решения пользователя. При конфликте пользователь может назначить исполнителя через карточку; после его отчёта запусти review_recheck. Для передаваемого контекста используй context_pack и brief_save с проверяемыми источниками.  Независимое ревью обязательно перед work_update(done). Когда реализация готова, вызови review_plan(workId,paths,criteria,roles,reasons,expertise,visualApprovalRequired), затем review_start. Доступны code, integration, ux, requirements, domain. Выбирай роли по риску и объясняй пропуск каждой ненужной роли. Code и requirements обязательны для кода; requirements обязателен для остальных результатов. Для интеграций нужен integration, для UI — ux, для Unity/3D/игровой механики — domain с точной expertise. Проверяй реальные файлы, указывай конкретные пути результата, тестов, влияющих конфигураций и lock-файлов зависимостей, без корня проекта. Ревьюеры работают в независимых сессиях и не исправляют код. Получив review_report, прочитай review_state; открытые замечания передавай исполнителю через review_fix, дождись исправления и вызови review_recheck. Не закрывай замечания сам: следующий ревьюер подтверждает исправление. Blocked означает препятствие, а не успешную проверку; реши окружение либо создай запрос пользователю. После успешных актуальных проверок выполни review_accept с обоснованием, затем обнови report.md/review.md и work_update(done). Важные визуальные решения требуют visualApprovalRequired=true и карточки пользователю. После трёх раундов без приёмки приложение запросит решение о продолжении. Не запускай новые роли вручную через task_save/team_dispatch: для ревью есть отдельные инструменты.';
 function reviewAction(s,data){
  const info=sessionInfo(data.session||s.root),args=data.args||{};if(info.root!==s.root)throw Error('Несовпадение проекта');
  if(data.op==='state'){
@@ -784,6 +829,31 @@ handle('serviceShutdown',()=>{setTimeout(()=>app.quit(),100);return {stopping:tr
 
 async function inspectActive(staleOnly=false){for(const [key,a]of agents)if(a.busy&&(!staleOnly||Date.now()-(a.activity?.at||0)>120000)){const root=sessionInfo(key).root,entry=await recovery.inspect(root,key);if(a.busy&&entry.lastTurn?.id===a.turnId&&entry.lastTurn.status==='completed')a.client.receive({method:'turn/completed',params:{threadId:a.threadId,turn:{id:a.turnId,status:'completed'}}});}}
 function workspaceAction(s,data){const info=sessionInfo(data.session||s.root);if(info.workerId||isCoordinator(s.root))throw Error('Worktree ведёт проектный супервизор');if(data.op==='state')return workspaces.state(s.root);if(data.op==='diff')return workspaces.diff(s.root,data.args.workId);assertProjectOpen(s.root);if(data.op==='extend')return workspaces.extend(s.root,data.args.workId,data.args.paths);if(data.op==='integrate'){reviews.assertAccepted(s.root,data.args.workId);return workspaces.integrate(s.root,data.args.workId);}throw Error('Неизвестная операция');}
+handle('updateState',()=>({...updater.status(),supported:app.isPackaged&&!inProcess&&process.platform==='win32'}));
+handle('updateCheck',()=>updater.check());
+function assertInstalledUpdate(){if(!app.isPackaged||inProcess||process.platform!=='win32')throw Error('Установка обновлений доступна в установленной версии Windows');}
+handle('updatePrepare',version=>{assertInstalledUpdate();return updater.prepare(version);});
+handle('updateRollback',id=>{assertInstalledUpdate();return updater.prepareRollback(id);});
+handle('updateCancel',id=>updater.cancel(id));
+handle('updateApply',async(id,desktopPid)=>{assertInstalledUpdate();const result=await updater.apply(id,[process.pid,desktopPid]);setTimeout(()=>app.quit(),350);return result;});
+handle('resultList',root=>{store(root);const projects=isCoordinator(root)?settings.projects.map(p=>p.root):[root];return projects.flatMap(p=>{try{return results.list(p);}catch(error){return [{project:settings.projects.find(item=>item.root===p),error:error.message}];}}).sort((a,b)=>(b.updatedAt||'').localeCompare(a.updatedAt||''));});
+handle('resultDetail',(root,id)=>results.detail(root,id));
+handle('workspaceConflicts',(root,workId)=>{store(root);return workspaces.conflictView(root,workId);});
+function resolveWorkspaceConflict(root,workId,workerId) {
+ assertProjectOpen(root);backups.assertWritable(root);pipeline.assertApproved(root,workId);
+ const task=workspaces.beginResolution(root,workId,workerId);
+ pipeline.resume(root);orchestration.dispatch(root,[task.id]);
+ return task;
+}
+handle('workspaceResolve',resolveWorkspaceConflict);
+handle('workspaceCleanupPreview',root=>maintenance.preview(root));
+handle('workspaceCleanupApply',(root,token)=>maintenance.clean(root,token));
+handle('connectionHealthList',async(root,refresh=false)=>{store(root);if(refresh)await refreshHealthConfigs();return connectionHealth.list(root);});
+handle('connectionHealthCheck',(root,id)=>{store(root);return connectionHealth.check(root,id);});
+handle('connectionHealthExport',async root=>{store(root);const r=await dialog.showSaveDialog(win,{title:'Сохранить отчёт о подключениях',defaultPath:'ProjectDesk-connections.json',filters:[{name:'JSON',extensions:['json']}]});if(r.canceled)return false;atomic(r.filePath,connectionHealth.export(root));return true;});
+handle('briefList',(root,filter)=>store(root).briefList(filter));
+handle('briefSave',(root,data)=>store(root).briefSave(data,'user'));
+handle('briefVerify',(root,p,hash)=>store(root).briefVerify(p,hash));
 handle('runtimeOverview',()=>({service:{pid:process.pid,background:!inProcess},budget:settings.globalMaxAgents||4,projects:settings.projects.map(p=>({id:p.id,name:p.name,closedAt:p.closedAt||null,root:p.root,priority:settings.projectPriorities?.[p.root]||2,runtime:json(store(p.root).resolve('chats/runtime.json'),{}),activity:agents.get(p.root)?.activity?.text||null,isolation:settings.workspaceIsolation?.[p.root]!==false,recovery:recovery.state(p.root),workspaces:workspaces.state(p.root),queue:teamState(p.root),database:store(p.root).databaseStatus()}))}));
 function configureRuntime(root,options){if(root){store(root);if(options.priority!==undefined){if(!Number.isInteger(options.priority)||options.priority<1||options.priority>4)throw Error('Приоритет: 1–4');settings.projectPriorities??={};settings.projectPriorities[root]=options.priority;}if(options.isolation!==undefined){if(projectBusy(root))throw Error('Сначала остановите проект');settings.workspaceIsolation??={};settings.workspaceIsolation[root]=!!options.isolation;}}if(options.globalMaxAgents!==undefined){if(!Number.isInteger(options.globalMaxAgents)||options.globalMaxAgents<1||options.globalMaxAgents>16)throw Error('Лимит агентов: 1–16');settings.globalMaxAgents=options.globalMaxAgents;}saveSettings();send('orchestration',{root});return true;}
 handle('runtimeConfigure',configureRuntime);

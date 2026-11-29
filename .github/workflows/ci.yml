@@ -24,4 +24,6 @@ jobs:
       - run: npm run test:reviews
       - run: npm run test:isolation
       - run: npm run test:service
+      - run: npm run test:role-models
+      - run: npm run test:milestones
       - run: npm run test:public

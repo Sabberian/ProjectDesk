@@ -12,7 +12,10 @@ The application interface is currently in Russian. Project files, conversations,
 - Five review roles: code, integration testing, UX/UI, requirements, and domain expertise. Supervisors assign corrections and request rechecks before accepting results.
 - Project files, notes, skills, MCP connections, Markdown chat, and local Codex conversation import.
 - Bundled GitHub Spec Kit scaffolding for specification-driven code work.
-- Codex model settings, quota windows, and an optional stop at 10% remaining quota. Resuming work requires an explicit user action.
+- Independent model, reasoning and speed settings for the global coordinator and project supervisors. Worker models can be selected by role or task.
+- Result cards, connection diagnostics and source-verified project briefs.
+- Full backups retain pending Git worktrees. Clean accepted worktrees can be backed up and removed from the app.
+- Codex quota windows and an optional stop at 10% remaining quota. Resuming work requires an explicit user action.
 - SQLite transactions for tasks, chat, questions and orchestration events, with portable JSON projections and migration of existing projects.
 - Isolated Git worktrees for code tasks, staging review, conflict detection and controlled acceptance into project working files.
 - A separate per-user background process, tray controls, optional Windows login startup, and read-only session reconciliation after interruptions.
@@ -85,7 +88,7 @@ The gate is an external, user-managed component. The app does not ship a machine
 
 ## Current limits
 
-Project Desk is designed for one user on one Windows PC. The per-user background process continues while its UI is closed, as long as Windows is running and awake. Windows login startup is optional; it restores state without automatically resuming interrupted work. There is no automatic updater. Quota information can be delayed. The shared agent budget counts executors; supervisors use the same machine and still depend on available physical resources. Reviewers need the appropriate tools and access to run checks; unavailable checks are reported as blocked.
+Project Desk is designed for one user on one Windows PC. The per-user background process continues while its UI is closed, as long as Windows is running and awake. Windows login startup is optional; it restores state without automatically resuming interrupted work. The Settings page checks official GitHub releases and prepares an update after verifying downloads and backups. Installation and rollback require a user action. Quota information can be delayed. The shared agent budget counts executors; supervisors use the same machine and still depend on available physical resources. Reviewers need the appropriate tools and access to run checks; unavailable checks are reported as blocked.
 
 ## Contributing
 

@@ -1,0 +1,113 @@
+param([Parameter(Mandatory=$true)][string]$Plan)
+$ErrorActionPreference = 'Stop'
+function FullPath([string]$Value) { return [IO.Path]::GetFullPath($Value).TrimEnd([IO.Path]::DirectorySeparatorChar) }
+function Under([string]$Base,[string]$Value) { return (FullPath $Value).StartsWith((FullPath $Base) + [IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase) }
+function SafePath([string]$Value) {
+  $cursor = FullPath $Value
+  while ($cursor) {
+    if (Test-Path -LiteralPath $cursor) {
+      $item = Get-Item -LiteralPath $cursor -Force
+      if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Reparse paths are not allowed' }
+    }
+    $parentPath = [IO.Path]::GetDirectoryName($cursor)
+    if ($parentPath -eq $cursor) { break }
+    $cursor = $parentPath
+  }
+}
+$planPath = FullPath $Plan
+SafePath $planPath
+$job = Get-Content -LiteralPath $planPath -Raw | ConvertFrom-Json
+$dataRoot = FullPath $job.dataHome
+$jobRoot = FullPath (Join-Path $dataRoot 'updates/jobs')
+if (!(Under $jobRoot $planPath) -or $job.format -ne 'project-desk-update-job' -or $job.state -ne 'installing') { throw 'Invalid update job' }
+function SaveJob([string]$State,[string]$Message='') {
+  $job.state = $State
+  $job.updatedAt = [DateTime]::UtcNow.ToString('o')
+  $job.error = $Message
+  $temporaryPath = $planPath + '.helper.tmp'
+  [IO.File]::WriteAllText($temporaryPath,($job | ConvertTo-Json -Depth 40),(New-Object Text.UTF8Encoding($false)))
+  Move-Item -LiteralPath $temporaryPath -Destination $planPath -Force
+}
+function ServiceVersion {
+  $pipe = $null
+  try {
+    $secretPath = Join-Path $dataRoot 'service/secret'
+    if (!(Test-Path -LiteralPath $secretPath)) { return $null }
+    $secret = [IO.File]::ReadAllText($secretPath).Trim()
+    $pipe = New-Object IO.Pipes.NamedPipeClientStream('.', [string]$job.pipeName, [IO.Pipes.PipeDirection]::InOut, [IO.Pipes.PipeOptions]::Asynchronous)
+    $pipe.Connect(1000)
+    $writer = New-Object IO.StreamWriter($pipe,(New-Object Text.UTF8Encoding($false)))
+    $writer.AutoFlush = $true
+    $reader = New-Object IO.StreamReader($pipe)
+    $writer.WriteLine((@{id='update-health';method='bootstrap';args=@();token=$secret} | ConvertTo-Json -Compress))
+    for ($lineNumber=0;$lineNumber -lt 30;$lineNumber++) {
+      $readTask = $reader.ReadLineAsync()
+      if (!$readTask.Wait(2500)) { return $null }
+      if (!$readTask.Result) { return $null }
+      $reply = $readTask.Result | ConvertFrom-Json
+      if ($reply.id -eq 'update-health') { return $reply.value.appVersion }
+    }
+  } catch { return $null } finally { if ($pipe) { $pipe.Dispose() } }
+  return $null
+}
+function ReplaceProfile {
+  if (!$job.profileReplacement) { return }
+  $replacementRoot = FullPath $job.profileReplacement.path
+  $preserveRoot = FullPath $job.profileReplacement.preserve
+  if (!(Under $jobRoot $replacementRoot) -or !(Under (Join-Path $dataRoot 'updates/preserved') $preserveRoot)) { throw 'Invalid profile replacement paths' }
+  SafePath $replacementRoot
+  SafePath $preserveRoot
+  New-Item -ItemType Directory -Path $preserveRoot -Force | Out-Null
+  $swaps = New-Object 'Collections.Generic.List[object]'
+  try {
+    foreach ($component in @('settings.json','settings.json.previous','global','coordinator','codex-archive','diagnostics.json')) {
+      $currentPath = FullPath (Join-Path $dataRoot $component)
+      $nextPath = FullPath (Join-Path $replacementRoot $component)
+      $oldPath = FullPath (Join-Path $preserveRoot $component)
+      if (!(Under $dataRoot $currentPath) -or !(Under $replacementRoot $nextPath) -or !(Under $preserveRoot $oldPath)) { throw 'Profile path outside checkpoint' }
+      SafePath $currentPath
+      SafePath $nextPath
+      $swap = @{current=$currentPath;next=$nextPath;old=$oldPath;hadOld=$false;installedNew=$false}
+      $swaps.Add($swap)
+      if (Test-Path -LiteralPath $currentPath) { Move-Item -LiteralPath $currentPath -Destination $oldPath; $swap.hadOld=$true }
+      if (Test-Path -LiteralPath $nextPath) { Move-Item -LiteralPath $nextPath -Destination $currentPath; $swap.installedNew=$true }
+    }
+  } catch {
+    for ($index=$swaps.Count-1;$index -ge 0;$index--) {
+      $swap=$swaps[$index]
+      if ($swap.installedNew -and (Test-Path -LiteralPath $swap.current)) { Move-Item -LiteralPath $swap.current -Destination $swap.next }
+      if ($swap.hadOld -and (Test-Path -LiteralPath $swap.old)) { Move-Item -LiteralPath $swap.old -Destination $swap.current }
+    }
+    throw
+  }
+}
+try {
+  $installerPath = FullPath $job.installer.file
+  if (!(Under (Join-Path $dataRoot 'updates/installers') $installerPath)) { throw 'Installer outside verified cache' }
+  SafePath $installerPath
+  if ((Get-FileHash -LiteralPath $installerPath -Algorithm SHA256).Hash.ToLowerInvariant() -ne $job.installer.sha256) { throw 'Installer checksum mismatch' }
+  $deadline = [DateTime]::UtcNow.AddSeconds(60)
+  do {
+    $remaining = @($job.waitPids | ForEach-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue } | Where-Object { $_.Path -eq $job.appExe })
+    if (!$remaining.Count) { break }
+    if ([DateTime]::UtcNow -gt $deadline) { throw 'Close Project Desk before updating' }
+    Start-Sleep -Milliseconds 300
+  } while ($true)
+  $installerProcess = Start-Process -FilePath $installerPath -ArgumentList '/S /currentuser' -WindowStyle Hidden -PassThru
+  if (!$installerProcess.WaitForExit(300000)) { throw 'Installer is still running; inspect it before retrying' }
+  $installerProcess.Refresh()
+  if ($installerProcess.ExitCode -ne 0) { throw ('Installer exit: ' + $installerProcess.ExitCode) }
+  ReplaceProfile
+  $env:PROJECT_DESK_USER_DATA = $dataRoot
+  Remove-Item Env:ELECTRON_RUN_AS_NODE,Env:NODE_OPTIONS,Env:PROJECT_DESK_TEST_IN_PROCESS,Env:PROJECT_DESK_TEST_MODE,Env:PROJECT_DESK_TEST_FIXTURE -ErrorAction SilentlyContinue
+  Start-Process -FilePath $job.appExe -WindowStyle Normal | Out-Null
+  $deadline = [DateTime]::UtcNow.AddSeconds(120)
+  do {
+    if ((ServiceVersion) -eq $job.toVersion) { SaveJob 'installed'; exit 0 }
+    if ([DateTime]::UtcNow -gt $deadline) { throw 'New service did not confirm its version; the checkpoint and previous installer are retained' }
+    Start-Sleep -Milliseconds 500
+  } while ($true)
+} catch {
+  SaveJob 'failed' $_.Exception.Message
+  exit 1
+}

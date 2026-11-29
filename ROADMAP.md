@@ -1,11 +1,16 @@
-# Roadmap
+# Project Desk roadmap
 
-Potential future work:
+## Released in 2.9
 
-- A separate background service for durable orchestration while the desktop UI is closed.
-- Transactional storage for large histories and orchestration events.
-- Isolated workspaces for concurrent code changes.
-- Additional interface languages and accessibility improvements.
-- Better evidence capture and diagnostics for project-specific integrations.
+- Results bring implementation status, review evidence and decisions together.
+- Conflict resolution runs in a separate worktree and returns to independent review.
+- Connection diagnostics report Codex and MCP availability. Reports omit connection names, addresses, tokens and chat content.
+- Full backups include unfinished worktrees and restore them into independent project directories.
+- Project briefs and handoffs cite source snapshots. Changed sources remove briefs from the suggested context until the brief is updated.
+- The global coordinator and project supervisors have independent model settings. Subagents use task settings, role settings, the project executor default, then the supervisor setting.
+- Settings can check, prepare and install official GitHub releases, with a checkpoint and previous installer for rollback. Worktree cleanup previews candidates and creates a verified full backup before removing accepted, clean workspaces.
 
-These items are not promises of delivery. Current supported behavior is described in README.md.
+## Future work
+
+- Improve accessibility and add interface languages.
+- Expand tool-specific integration probes and evidence previews.

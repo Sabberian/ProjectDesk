@@ -17,7 +17,7 @@ s.writeArtifact('files/deleted.txt','Вернуть меня');const trashed=s.t
 const request=s.writeDocument('notes/Видение.md','# Новое видение\n\nПредложение агента.\n\n[Эскиз](files/reference.html)','agent');
 s.checkpoint('agent',{summary:'Собраны материалы',nextStep:'Выбрать персонажа'});
 atomic(path.join(profile,'settings.json'),{projects:[project],limitEnabled:true});
-const env={...process.env,PROJECT_DESK_USER_DATA:profile};delete env.ELECTRON_RUN_AS_NODE;
+const env={...process.env,PROJECT_DESK_TEST_IN_PROCESS:'1',PROJECT_DESK_USER_DATA:profile};delete env.ELECTRON_RUN_AS_NODE;
 const launch=process.argv.includes('--packaged')?{executablePath:path.join(require('./package-location.cjs'),'ProjectDesk.exe'),args:[]}:{args:[path.join(__dirname,'..')]};
 (async()=>{
   let app=await electron.launch({...launch,env}),page=await app.firstWindow();const errors=[];

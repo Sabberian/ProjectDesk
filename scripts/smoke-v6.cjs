@@ -1,7 +1,7 @@
 const {_electron:electron}=require('playwright-core'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),{randomUUID}=require('node:crypto');
 const {Store,atomic}=require('../lib/store.cjs');const work=path.resolve(__dirname,'../.work'),id=randomUUID().slice(0,8),root=path.join(work,'search-project-'+id),profile=path.join(work,'search-profile-'+id),s=new Store(root),project=s.create('Поиск в архиве');
 s.writeDocument('notes/evidence.md','# Проверка\n\nТочная фраза для поиска');for(let i=0;i<200;i++)s.writeArtifact(`files/sample-${i}.txt`,'Содержимое файла '+i);
-atomic(path.join(profile,'settings.json'),{projects:[project],backupEnabled:false});const env={...process.env,PROJECT_DESK_USER_DATA:profile};delete env.ELECTRON_RUN_AS_NODE;
+atomic(path.join(profile,'settings.json'),{projects:[project],backupEnabled:false});const env={...process.env,PROJECT_DESK_TEST_IN_PROCESS:'1',PROJECT_DESK_USER_DATA:profile};delete env.ELECTRON_RUN_AS_NODE;
 (async()=>{const launch=process.argv.includes('--packaged')?{executablePath:path.join(require('./package-location.cjs'),'ProjectDesk.exe'),args:[]}:{args:[path.join(__dirname,'..')]};const app=await electron.launch({...launch,env}),page=await app.firstWindow();const errors=[];page.on('pageerror',e=>errors.push(e.message));
   const search=async query=>{await page.locator('#project-query').fill(query);await page.locator('#project-search button.primary').click();await page.locator('#project-search button.primary').filter({hasText:'Найти'}).waitFor();};
   try{

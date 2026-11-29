@@ -13,12 +13,16 @@ The application interface is currently in Russian. Project files, conversations,
 - Project files, notes, skills, MCP connections, Markdown chat, and local Codex conversation import.
 - Bundled GitHub Spec Kit scaffolding for specification-driven code work.
 - Codex model settings, quota windows, and an optional stop at 10% remaining quota. Resuming work requires an explicit user action.
-- Local backups, recovery checkpoints, and reversible project closure.
+- SQLite transactions for tasks, chat, questions and orchestration events, with portable JSON projections and migration of existing projects.
+- Isolated Git worktrees for code tasks, staging review, conflict detection and controlled acceptance into project working files.
+- A separate per-user background process, tray controls, optional Windows login startup, and read-only session reconciliation after interruptions.
+- Project priorities, a shared executor budget, local backups, recovery checkpoints, and reversible project closure.
 
 ## Requirements
 
 - Windows 10/11 x64.
-- Node.js 22 or newer and npm for development.
+- Node.js 22.13 or newer and npm for development.
+- Git for Windows for isolated code worktrees.
 - An installed Codex CLI and an authenticated account for AI features. Select the executable in application settings if automatic detection does not find it.
 - Optional project-specific MCP servers and tools, such as Unity or Blender. Their availability and permissions are managed separately.
 
@@ -47,6 +51,8 @@ npm.cmd test
 npm.cmd run test:portfolio
 npm.cmd run test:pipeline
 npm.cmd run test:reviews
+npm.cmd run test:isolation
+npm.cmd run test:service
 npm.cmd run test:public
 ```
 
@@ -64,6 +70,8 @@ An AI session sends the context needed for its task to the configured Codex serv
 
 Before publishing changes, run `npm.cmd run audit:public -- --staged`. The check rejects common credential formats, private profile files, personal Windows home paths, and local migration reports in staged content. Review the staged diff as well; automated checks are not exhaustive.
 
+See [Runtime and recovery](docs/runtime.md) for migration, worktree acceptance, and service behavior.
+
 ## Heavy local workloads
 
 For workflows involving local ML, Blender, or Unity, use a shared serial gate. Configure its path in the environment before launching Project Desk:
@@ -77,7 +85,7 @@ The gate is an external, user-managed component. The app does not ship a machine
 
 ## Current limits
 
-Project Desk is designed for one user on one Windows PC. Supervisors run while the app is open; there is no independent background service or automatic updater. Quota information can be delayed. Reviewers need the appropriate tools and access to run checks; unavailable checks are reported as blocked.
+Project Desk is designed for one user on one Windows PC. The per-user background process continues while its UI is closed, as long as Windows is running and awake. Windows login startup is optional; it restores state without automatically resuming interrupted work. There is no automatic updater. Quota information can be delayed. The shared agent budget counts executors; supervisors use the same machine and still depend on available physical resources. Reviewers need the appropriate tools and access to run checks; unavailable checks are reported as blocked.
 
 ## Contributing
 

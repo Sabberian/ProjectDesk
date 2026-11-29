@@ -6,7 +6,7 @@ const s=new Store(root),project=s.create('Сборка · проверка');s.w
 const buildCode=`const fs=require('fs');fs.mkdirSync('dist',{recursive:true});fs.writeFileSync('dist/result.txt','Сборка выполнена');try{fs.writeFileSync(${JSON.stringify(s.resolve('notes/protected.md'))},'BAD');console.log('ESCAPED')}catch{console.log('BLOCKED')}console.log('Сборка выполнена');`;
 s.writeArtifact('files/workspace/build.js',buildCode);s.writeArtifact('files/workspace/long.js',"require('fs').writeFileSync('pid.txt',String(process.pid));console.log('waiting');setInterval(()=>{},1000);");
 atomic(path.join(profile,'settings.json'),{projects:[project],limitEnabled:true});
-const env={...process.env,PROJECT_DESK_USER_DATA:profile};delete env.ELECTRON_RUN_AS_NODE;
+const env={...process.env,PROJECT_DESK_TEST_IN_PROCESS:'1',PROJECT_DESK_USER_DATA:profile};delete env.ELECTRON_RUN_AS_NODE;
 const launch=process.argv.includes('--packaged')?{executablePath:path.join(require('./package-location.cjs'),'ProjectDesk.exe'),args:[]}:{args:[path.join(__dirname,'..')]};
 async function waitFor(fn,timeout=60000){const start=Date.now();while(Date.now()-start<timeout){if(fn())return;await new Promise(r=>setTimeout(r,300));}throw Error('Timeout waiting for build');}
 (async()=>{const app=await electron.launch({...launch,env}),page=await app.firstWindow();const errors=[];page.on('pageerror',e=>errors.push(e.message));

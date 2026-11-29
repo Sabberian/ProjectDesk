@@ -14,7 +14,7 @@ tasks.push(store.saveTask({title:'Интеграция инвентаря',depen
 atomic(control,{});
 const globals=new GlobalLibrary(path.join(profile,'global')),config=globals.config();config.importResult={skills:0};globals.save(config);
 atomic(path.join(profile,'settings.json'),{projects:[store.project()],backupEnabled:false,limitEnabled:true,codexPath:path.join(work,'missing-team-codex.exe')});
-const env={...process.env,PROJECT_DESK_USER_DATA:profile};delete env.ELECTRON_RUN_AS_NODE;
+const env={...process.env,PROJECT_DESK_TEST_IN_PROCESS:'1',PROJECT_DESK_USER_DATA:profile};delete env.ELECTRON_RUN_AS_NODE;
 const wait=async fn=>{const until=Date.now()+20000;while(Date.now()<until){if(await fn())return;await new Promise(r=>setTimeout(r,80));}throw Error('Team scenario timeout');};
 (async()=>{
   const executable=process.env.DESK_TEAM_INSTALLED || (process.argv.includes('--packaged')?path.join(require('./package-location.cjs'),'ProjectDesk.exe'):null);

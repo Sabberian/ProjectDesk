@@ -5,8 +5,8 @@ const work=path.resolve(__dirname,'../.work'),id=randomUUID().slice(0,8);
 const profile=path.join(work,'pipeline-profile-'+id),control=path.join(work,'pipeline-control-'+id+'.json'),log=path.join(work,'pipeline-log-'+id+'.jsonl');
 const store=new Store(path.join(work,'pipeline-project-'+id));store.create('Несколько задач — один чат');
 const globals=new GlobalLibrary(path.join(profile,'global')),cfg=globals.config();cfg.importResult={skills:0};globals.save(cfg);
-atomic(path.join(profile,'settings.json'),{projects:[store.project()],backupEnabled:false,limitEnabled:true,codexPath:path.join(work,'missing-pipeline-codex.exe')});atomic(control,{});
-const env={...process.env,PROJECT_DESK_USER_DATA:profile};delete env.ELECTRON_RUN_AS_NODE;
+atomic(path.join(profile,'settings.json'),{projects:[store.project()],workspaceIsolation:{[store.root]:false},backupEnabled:false,limitEnabled:true,codexPath:path.join(work,'missing-pipeline-codex.exe')});atomic(control,{});
+const env={...process.env,PROJECT_DESK_TEST_IN_PROCESS:'1',PROJECT_DESK_USER_DATA:profile};delete env.ELECTRON_RUN_AS_NODE;
 const wait=async(fn,label)=>{const until=Date.now()+30000;while(Date.now()<until){if(await fn())return;await new Promise(resolve=>setTimeout(resolve,100));}throw Error('Pipeline timeout: '+label);};
 (async()=>{
  const executable=process.env.DESK_PIPELINE_INSTALLED||(process.argv.includes('--packaged')?path.join(require('./package-location.cjs'),'ProjectDesk.exe'):null);
@@ -66,6 +66,7 @@ const wait=async(fn,label)=>{const until=Date.now()+30000;while(Date.now()<until
   assert.ok(fs.existsSync(store.resolve(first.specDir+'/review.md')));
   assert.ok(fs.readFileSync(log,'utf8').includes('Объяснение алгоритма'));
   assert.ok(fs.readFileSync(log,'utf8').includes('Учти ещё одно уточнение'));
+  await wait(async()=> (await api('snapshot',store.root)).runtime.status==='idle'&&(await api('pipelineState',store.root)).pendingMessages===0,'supervisor idle before persisted question');
   const chatFile=store.resolve('chats/messages.json');
   atomic(chatFile,[...JSON.parse(fs.readFileSync(chatFile,'utf8')),{id:'plain-question',role:'assistant',text:'Какой цвет использовать для итогового примера?',createdAt:new Date().toISOString()}]);
   await wait(async()=> (await api('pipelineState',store.root)).decisions.some(decision=>decision.id==='text-supervisor-plain-question'),'plain free-text question capture');

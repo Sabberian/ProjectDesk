@@ -1,6 +1,6 @@
 # Repository instructions
 
-- Product runtime: `main.cjs`, `mcp.cjs`, `preload.cjs`, `lib/`, `ui/`, and `assets/`.
+- Product runtime: `main.cjs`, `engine.cjs`, `desktop.cjs`, `ipc-methods.cjs`, `mcp.cjs`, `preload.cjs`, `lib/`, `ui/`, and `assets/`.
 - Install dependencies with `npm ci`; run `npm test` and relevant UI scenarios before submitting behavioral changes.
 - Never use a real user profile for automated tests. Use `.work/` and deterministic fixtures.
 - Do not commit conversation exports, credentials, private diagnostics, local paths, or project profiles. Run `npm run audit:public -- --staged` before publishing.

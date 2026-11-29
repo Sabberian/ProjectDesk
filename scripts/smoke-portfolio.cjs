@@ -2,7 +2,7 @@ const {_electron:electron}=require('playwright-core'),fs=require('node:fs'),path
 const {Store,atomic,json}=require('../lib/store.cjs'),{GlobalLibrary}=require('../lib/global-library.cjs');
 const work=path.resolve(__dirname,'../.work'),profile=path.join(work,'portfolio-'+randomUUID()),projects=['game','test'].map(name=>{const store=new Store(path.join(profile,name));store.create(name);return store.project();});
 const lib=new GlobalLibrary(path.join(profile,'global')),cfg=lib.config();cfg.importResult={skills:0};lib.save(cfg);atomic(path.join(profile,'settings.json'),{projects,backupEnabled:false,limitEnabled:false,codexPath:path.join(profile,'missing.exe')});
-const env={...process.env,PROJECT_DESK_USER_DATA:profile};delete env.ELECTRON_RUN_AS_NODE;
+const env={...process.env,PROJECT_DESK_TEST_IN_PROCESS:'1',PROJECT_DESK_USER_DATA:profile};delete env.ELECTRON_RUN_AS_NODE;
 async function wait(fn,label){const until=Date.now()+30000;while(Date.now()<until){if(await fn())return;await new Promise(r=>setTimeout(r,100));}throw Error('Timeout '+label);}
 (async()=>{const executable=process.env.DESK_PORTFOLIO_INSTALLED;let app=await electron.launch({...(executable?{executablePath:executable,args:[]}:{args:[path.join(__dirname,'..')]}),env}),page=await app.firstWindow();const errors=[];page.on('pageerror',e=>errors.push(e.message));const api=(name,...args)=>page.evaluate(({name,args})=>window.desk.invoke(name,...args),{name,args});
 try{

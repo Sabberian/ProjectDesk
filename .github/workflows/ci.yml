@@ -22,4 +22,6 @@ jobs:
       - run: npm run test:portfolio
       - run: npm run test:pipeline
       - run: npm run test:reviews
+      - run: npm run test:isolation
+      - run: npm run test:service
       - run: npm run test:public

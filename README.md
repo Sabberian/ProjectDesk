@@ -7,6 +7,7 @@ The application interface is currently in Russian. Project files, conversations,
 ## Features
 
 - A global coordinator chat spanning multiple projects, with access to individual supervisor and worker chats.
+- A daily desk with selectable task suggestions, pending decisions, and accepted results across projects. Windows notifications link back to the relevant view.
 - Kanban tasks, subtasks, dependencies, priorities, and resource-aware scheduling across projects.
 - A unified inbox for questions, plan approvals, permissions, and important visual decisions.
 - Five review roles: code, integration testing, UX/UI, requirements, and domain expertise. Supervisors assign corrections and request rechecks before accepting results.

@@ -1,0 +1,87 @@
+/* Project Desk 3.0. Main chat and day views share a restrained slate palette. */
+:root {
+  --day-surface: #20262d;
+  --day-surface-raised: #262f38;
+  --day-text: #edf2f6;
+  --day-muted: #b4c0cc;
+  --day-line: #3d4a57;
+  --day-accent: #b2dcec;
+  --day-on-accent: #132b35;
+}
+button:focus-visible, input:focus-visible, select:focus-visible,
+textarea:focus-visible, summary:focus-visible {
+  outline: 2px solid var(--day-accent);
+  outline-offset: 3px;
+}
+#day-chat-entry {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  width: min(100%, 840px);
+  min-height: 56px;
+  margin: 6px auto 12px;
+  padding: 8px 14px;
+  border: 1px solid var(--day-line);
+  border-radius: 12px;
+  background: var(--day-surface);
+  color: var(--day-text);
+  text-align: left;
+}
+#day-chat-entry:hover { border-color: var(--day-accent); background: var(--day-surface-raised); }
+#day-chat-entry strong, #day-chat-entry small { display: block; }
+#day-chat-entry strong { font-size: 14px; }
+#day-chat-entry small { margin-top: 3px; color: var(--day-muted); font-size: 12px; }
+.day-entry-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  color: var(--day-accent);
+  background: #2c404c;
+  border-radius: 9px;
+  font-size: 20px;
+}
+.day-space { max-width: 980px; margin: 0 auto; color: var(--day-text); }
+.day-header { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 16px; margin: 6px 0 26px; }
+.day-header h1 { margin: 4px 0 6px; font-size: clamp(27px, 3.5vw, 40px); letter-spacing: -.035em; }
+.day-header p { margin: 0; color: var(--day-muted); }
+.day-header .day-date { color: var(--day-accent); font-weight: 600; font-size: 13px; }
+.day-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 14px; }
+.day-tabs button { min-height: 42px; background: transparent; color: var(--day-muted); border: 1px solid transparent; border-radius: 9px; padding: 8px 15px; }
+.day-tabs button:hover { background: var(--day-surface); }
+.day-tabs button[aria-pressed=true] { border-color: var(--day-line); background: var(--day-surface-raised); color: var(--day-text); }
+.day-quota { margin-left: auto; color: var(--day-muted); font-size: 13px; }
+.day-card { margin: 0 0 14px; padding: 18px 20px; border: 1px solid var(--day-line); border-radius: 13px; background: var(--day-surface); }
+.day-card h2 { margin: 0 0 8px; font-size: 18px; }
+.day-muted, .day-card small { color: var(--day-muted); font-size: 13px; }
+.day-card summary { cursor: pointer; font-weight: 600; }
+.day-list { border: 1px solid var(--day-line); border-radius: 10px; overflow: hidden; }
+.day-task, .day-line { display: flex; align-items: center; gap: 12px; padding: 10px 12px; min-height: 52px; margin: 0; }
+.day-task + .day-task, .day-line + .day-line { border-top: 1px solid var(--day-line); }
+.day-task { color: var(--day-text); cursor: pointer; }
+.day-task:hover, .day-task:has(input:checked) { background: var(--day-surface-raised); }
+.day-task:focus-within { box-shadow: inset 0 0 0 2px var(--day-accent); }
+.day-task input, .day-setting-check input { appearance: auto; width: 17px; height: 17px; margin: 0; flex: 0 0 auto; accent-color: var(--day-accent); }
+.day-task-text, .day-line > span:first-child { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.day-task strong, .day-line strong { display: block; font-size: 14px; }
+.day-task small, .day-line small { display: block; margin-top: 3px; }
+.day-priority { color: var(--day-muted); font-size: 12px; white-space: nowrap; }
+.day-priority[data-level=urgent] { color: #ffc5a8; }
+.day-priority[data-level=high] { color: #edd89d; }
+.day-actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; margin-top: 14px; }
+.day-actions .primary { min-height: 42px; color: var(--day-on-accent); background: var(--day-accent); }
+.day-actions .primary:disabled { opacity: .5; }
+.day-empty { margin-top: 12px; padding: 18px; border-radius: 10px; background: #192027; }
+.day-empty h3 { margin: 0 0 4px; font-size: 14px; }
+.day-empty p { margin: 0; color: var(--day-muted); font-size: 13px; }
+.day-setting-check { display: flex; align-items: center; gap: 9px; }
+.day-focused-request { outline: 2px solid var(--day-accent); outline-offset: 3px; }
+@media (max-width: 1050px) {
+  .day-space { max-width: none; }
+  .day-card { padding: 15px; }
+  .day-header { margin-bottom: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #day-chat-entry, .day-tabs button, .day-task { transition: none; }
+}

@@ -1,6 +1,6 @@
 {
   "name": "project-desk",
-  "version": "2.9.0",
+  "version": "3.0.0",
   "private": true,
   "description": "Windows desktop workspace for AI project orchestration with Codex",
   "main": "main.cjs",
@@ -42,7 +42,8 @@
     "test:service": "node scripts/smoke-service.cjs",
     "test:isolation": "node scripts/smoke-isolation.cjs",
     "test:role-models": "node scripts/smoke-role-models.cjs",
-    "test:milestones": "node scripts/smoke-milestones.cjs"
+    "test:milestones": "node scripts/smoke-milestones.cjs",
+    "test:daily": "node scripts/smoke-daily.cjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.28.0",

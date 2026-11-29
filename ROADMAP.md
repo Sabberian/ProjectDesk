@@ -10,6 +10,12 @@
 - The global coordinator and project supervisors have independent model settings. Subagents use task settings, role settings, the project executor default, then the supervisor setting.
 - Settings can check, prepare and install official GitHub releases, with a checkpoint and previous installer for rollback. Worktree cleanup previews candidates and creates a verified full backup before removing accepted, clean workspaces.
 
+## Released in 3.0
+
+- Selectively approve the daily task plan from the global coordinator.
+- Open decision cards from Windows notifications and review the evening report.
+- Improved navigation, selection, and compact layout for the daily workflow.
+
 ## Future work
 
 - Improve accessibility and add interface languages.

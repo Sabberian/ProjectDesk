@@ -1,4 +1,4 @@
-const {app,BrowserWindow,ipcMain,dialog:nativeDialog,shell,protocol,net,Menu,Tray,powerMonitor}=require('electron');
+const {app,BrowserWindow,ipcMain,dialog:nativeDialog,shell,protocol,net,Menu,Tray,powerMonitor,Notification}=require('electron');
 const path=require('node:path');
 const fs=require('node:fs');
 const {pathToFileURL}=require('node:url');
@@ -34,7 +34,7 @@ if(!app.requestSingleInstanceLock()){app.quit();return;}
 app.on('second-instance',()=>{if(win){if(win.isMinimized())win.restore();win.focus();}});
 const agents=new Map(); let probeClient;
 const {Orchestrator,sessionInfo,sessionKey}=require('./lib/orchestrator.cjs');
-let orchestration,resourceMonitor,pipeline,coordinatorRoot,codexArchive,reviews,workspaces,recovery,results,connectionHealth,maintenance,updater;
+let orchestration,resourceMonitor,pipeline,coordinatorRoot,codexArchive,reviews,workspaces,recovery,results,connectionHealth,maintenance,updater,dailyDesk;
 let updateFrozen=false;
 const coordinatorLinks=new Set(),closingProjects=new Set();
 function isCoordinator(root){return root===coordinatorRoot;}
@@ -297,6 +297,11 @@ app.whenReady().then(async()=>{
     release:()=>{updateFrozen=false;},
     changed:value=>send('updateStatus',value)
   });
+  dailyDesk=new (require('./lib/daily-desk.cjs').DailyDesk)({
+    read:readDaily,write:writeDaily,projects:dailyProjects,decisions:()=>pipelineSnapshot(coordinatorRoot).decisions,
+    quota:()=>{const windows=quota.windows(limits);return {enabled:settings.limitEnabled,available:!connectionError&&!!windows.length,low:lowQuota(),remaining:windows.length?Math.round(Math.min(...windows.map(w=>100-w.usedPercent))):null};},
+    deliver:deliverDaily
+  });
   recovery=new (require('./lib/recovery.cjs').Recovery)({store,client:()=>new Codex(binary()),active:key=>agents.get(key),changed:root=>send('orchestration',{root})});
   for(const p of [store(coordinatorRoot).project(),...settings.projects])store(p.root).migrateDatabase();
   powerMonitor.on('suspend',()=>{for(const a of agents.values())if(a.busy){persistFragments(a);store(a.root).checkpoint('sleep',{summary:'Перед сном сохранён прогресс; результат внешних операций требует сверки.'});}});
@@ -333,14 +338,15 @@ app.whenReady().then(async()=>{
   win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   win.webContents.on('will-navigate',(e,url)=>{if(!url.startsWith(pathToFileURL(path.join(__dirname,'ui/index.html')).href))e.preventDefault();});
   await win.loadFile(path.join(__dirname,'ui/index.html'));
-  }else {broker=await new (require('./lib/service-rpc.cjs').Broker)(dataHome,handlers).start();try{tray=new Tray(path.join(__dirname,'assets/app.ico'));tray.setToolTip('Project Desk — фоновая служба');tray.setContextMenu(Menu.buildFromTemplate([{label:'Открыть Project Desk',click:openDesktop},{label:'Завершить службу',click:()=>app.quit()}]));tray.on('double-click',openDesktop);}catch{}}
+  }else {broker=await new (require('./lib/service-rpc.cjs').Broker)(dataHome,handlers).start();try{tray=new Tray(path.join(__dirname,'assets/app.ico'));tray.setToolTip('Project Desk — фоновая служба');tray.setContextMenu(Menu.buildFromTemplate([{label:'Открыть Project Desk',click:()=>openDesktop()},{label:'Завершить службу',click:()=>app.quit()}]));tray.on('double-click',()=>openDesktop());}catch{}}
+  if(!inProcess){const timer=setInterval(()=>dailyNotifications().catch(e=>record('daily_notifications',null,e)),30000);timer.unref();setTimeout(()=>dailyNotifications().catch(()=>{}),3000).unref();}
   refreshAccount();setInterval(()=>refreshAccount(),60000).unref();
   const autoBackup=async()=>{if(updateFrozen||settings.backupEnabled===false||backups.jobs.size)return;for(const p of settings.projects){if(projectBusy(p.root)||builds.active.has(p.root))continue;try{await backups.daily(store(p.root));}catch{}}};
   setTimeout(autoBackup,15000).unref();setInterval(autoBackup,600000).unref();
 }).catch(e=>{dialog.showErrorBox('Project Desk','Не удалось запустить приложение. Проверь доступ к папке настроек.\n'+e.message);app.quit();});
 app.on('window-all-closed',()=>{if(inProcess)app.quit();});
 app.on('before-quit',()=>{broker?.close();tray?.destroy();orchestration?.close();resourceMonitor?.close();searches.close();backups?.close();builds?.close();bridge?.close();for(const [root,a]of agents){try{persistFragments(a);recoverFragments(store(root));store(root).checkpoint('app-close',{threadId:a.threadId});}catch{}clearInterval(a.flushTimer);a.client?.closeTree();}probeClient?.closeTree();database.pool(false);});
-const updateReads=new Set(['updateState','updateApply','updateCancel','serviceStatus','projects','bootstrap','snapshot','runtimeOverview','portfolioState','pipelineState','reviewState','teamState','chatPage','chatRead','models','fileResolve','backupState','resultList','resultDetail','connectionHealthList','briefList']);
+const updateReads=new Set(['dayState','updateState','updateApply','updateCancel','serviceStatus','projects','bootstrap','snapshot','runtimeOverview','portfolioState','pipelineState','reviewState','teamState','chatPage','chatRead','models','fileResolve','backupState','resultList','resultDetail','connectionHealthList','briefList']);
 function handle(name,fn){const invoke=async(...args)=>{if(updateFrozen&&!updateReads.has(name))throw Error('Завершите или отмените подготовленное обновление');if(['briefSave','briefVerify','memorySave','taskSave','comment','documentWrite','restoreVersion','trash','restoreTrash','approve','import','mkdir'].includes(name))backups?.assertWritable(args[0]);return fn(...args);};handlers.set(name,invoke);if(inProcess)ipcMain.handle(name,async(_e,...args)=>{try{return {ok:true,value:await invoke(...args)};}catch(e){if(name==='chat')record('launch_failed',args[0],e);return {ok:false,error:e.message};}});}
 handle('globalState',()=>({...globals.state(),importResult:globals.config().importResult}));
 handle('globalRead',(id,file)=>globals.read(id,file));
@@ -809,6 +815,86 @@ async function portfolioAction(data){
  throw Error('Неизвестная операция');
 }
 handle('portfolioState',portfolioState);
+const {localDay}=require('./lib/daily-desk.cjs');
+const dailyFile=()=>path.join(coordinatorRoot,'.orchestrator','daily.json');
+const dailyDefaults={notifications:true,morning:'09:00',evening:'18:00'};
+function readDaily(){
+ const saved=json(dailyFile(),{});
+ return {options:{...dailyDefaults,...saved.options},days:saved.days||{},notified:saved.notified||{}};
+}
+function writeDaily(value){atomic(dailyFile(),value);}
+function dailyProjects(){
+ return settings.projects.map(project=>{
+   try{
+     const s=store(project.root),state=pipeline.state(project.root),unapproved=new Set();
+     for(const work of state.works){
+       try{pipeline.assertApproved(project.root,work.id);}catch{unapproved.add(work.id);}
+       if(work.status==='paused'||state.decisions.some(d=>d.workId===work.id&&d.status==='open'))unapproved.add(work.id);
+     }
+     const jobs=orchestration.state(project.root).jobs,runtime=json(s.resolve('chats/runtime.json'),{});
+     return {...project,priority:settings.projectPriorities?.[project.root]||2,paused:runtime.status==='paused',
+       tasks:s.list('tasks'),jobs,unapproved,results:reviews.state(project.root).acceptances.map(a=>({
+         workId:a.workId,title:state.works.find(w=>w.id===a.workId)?.title||'Результат',
+         summary:a.summary,acceptedAt:a.acceptedAt
+       }))};
+   }catch{return {...project,priority:2,paused:true,tasks:[],jobs:[],unapproved:new Set(),results:[]};}
+ });
+}
+function deliverDaily(item){
+ const p=settings.projects.find(p=>p.id===item.projectId);
+ if(!p)throw Error('Проект удалён');
+ assertProjectOpen(p.root);backups.assertWritable(p.root);
+ const runtime=json(store(p.root).resolve('chats/runtime.json'),{});
+ if(runtime.status==='paused')throw Error('Проект поставлен на паузу');
+ const state=pipeline.state(p.root);
+ if(state.processed.includes(item.assignmentId)||state.inbox.some(e=>e.id===item.assignmentId))return;
+ const task=store(p.root).task(item.taskId);
+ if(task.workId){pipeline.assertApproved(p.root,task.workId);if(state.decisions.some(d=>d.workId===task.workId&&d.status==='open'))throw Error('По направлению ожидается решение');}
+ if(task.status!=='planned'||task.revision!==item.revision||(task.dependsOn||[]).some(x=>store(p.root).task(x).status!=='done'))throw Error('Задача изменилась. Обновите план.');
+ coordinatorLinks.add(p.root);
+ settings.coordinatorLinks=[...coordinatorLinks];
+ saveSettings();
+ pipeline.enqueue(p.root,{id:item.assignmentId,kind:'portfolio_assignment',text:
+   'Пользователь выбрал задачу в плане дня. Изучи задачу '+task.id+' «'+task.title+'» и продолжи её через обычный конвейер. Сохраняй действующие приёмки и зависимости. Назначай только эту задачу; расширение работы вынеси на согласование.'});
+ pipeline.resume(p.root);
+}
+handle('dayState',()=>dailyDesk.view());
+handle('dayApprove',async data=>{
+ if(settings.limitEnabled)await refreshAccount();
+ return dailyDesk.approve(data);
+});
+handle('daySettings',options=>{
+ if(dailyDesk.applying)throw Error('Сначала дождитесь отправки плана');
+ const state=readDaily();
+ for(const key of ['morning','evening'])if(!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(options[key]||''))throw Error('Укажите время в формате ЧЧ:ММ');
+ if(options.morning>=options.evening)throw Error('Вечерний итог должен быть позже утреннего плана');
+ state.options={notifications:options.notifications===true,morning:options.morning,evening:options.evening};
+ writeDaily(state);
+ return state.options;
+});
+const openNotifications=new Set();
+async function dailyNotifications(){
+ if(updateFrozen||dailyDesk.applying||!Notification.isSupported())return;
+ const state=readDaily();
+ if(!state.options.notifications)return;
+ const now=new Date(),date=localDay(now),time=String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0');
+ const notices=[];
+ const requests=pipelineSnapshot(coordinatorRoot).decisions.filter(d=>d.kind!=='sourceError'&&!state.notified['request:'+d.id]);
+ for(const d of requests.slice(0,3))notices.push({key:'request:'+d.id,title:'Нужно решение · '+d.projectName,body:d.questions[0]?.question||'Откройте запрос в Project Desk',route:{request:d.id}});
+ const period=time>=state.options.evening?'evening':time>=state.options.morning?'morning':null;
+ if(period&&!state.notified[period+':'+date])notices.push({key:period+':'+date,title:period==='morning'?'План на сегодня':'Итоги дня',body:'Открыть рабочий день в Project Desk',route:{tab:period==='morning'?'plan':'report'}});
+ if(!notices.length)return;
+ for(const notice of notices){
+   const notification=new Notification({title:notice.title,body:notice.body.slice(0,250),icon:path.join(__dirname,'assets/app.ico')});
+   openNotifications.add(notification);
+   notification.on('click',()=>{openNotifications.delete(notification);openDesktop(notice.route);});
+   notification.on('close',()=>openNotifications.delete(notification));
+   notification.show();
+   state.notified[notice.key]=now.toISOString();
+ }
+ state.notified=Object.fromEntries(Object.entries(state.notified).slice(-1000));
+ writeDaily(state);
+}
 handle('projectReopen',root=>{const p=settings.projects.find(p=>p.root===root);if(!p)throw Error('Проект не найден');p.closedAt=null;saveSettings();send('changed',{root});return p;});
 handle('projectClose',closePortfolioProject);
 handle('codexArchiveList',()=>codexArchive.index());
@@ -819,7 +905,7 @@ handle('codexArchiveImport',()=>{
  archiveImportJob=(async()=>{const local=await codexArchive.import(process.env.CODEX_HOME||path.join(app.getPath('home'),'.codex'));const client=new Codex(binary());try{await client.connect();const remote=await codexArchive.importClient(client);return {...remote,errors:[...local.errors,...remote.errors]};}finally{client.close();}})().finally(()=>archiveImportJob=null);return archiveImportJob;
 });
 
-function openDesktop(){const {spawn}=require('node:child_process'),env={...process.env,PROJECT_DESK_USER_DATA:dataHome};delete env.ELECTRON_RUN_AS_NODE;delete env.NODE_OPTIONS;const child=spawn(process.execPath,app.isPackaged?[]:[__dirname],{env,detached:true,windowsHide:true,stdio:'ignore'});child.unref();}
+function openDesktop(route){const {spawn}=require('node:child_process'),env={...process.env,PROJECT_DESK_USER_DATA:dataHome};delete env.ELECTRON_RUN_AS_NODE;delete env.NODE_OPTIONS;const args=app.isPackaged?[]:[__dirname];if(route)args.push('--desk-open='+Buffer.from(JSON.stringify(route)).toString('base64url'));const child=spawn(process.execPath,args,{env,detached:true,windowsHide:true,stdio:'ignore'});child.unref();}
 handle('fileResolve',url=>{const parsed=new URL(url),project=[store(coordinatorRoot).project(),...settings.projects].find(p=>p.id===parsed.hostname);if(parsed.protocol!=='projectfile:'||!project)throw Error('Файл недоступен');const target=store(project.root).resolve(decodeURIComponent(parsed.pathname.slice(1))),ext=path.extname(target).toLowerCase(),types={'.html':'text/html; charset=utf-8','.htm':'text/html; charset=utf-8','.txt':'text/plain; charset=utf-8','.md':'text/plain; charset=utf-8','.pdf':'application/pdf'};return {path:target,type:types[ext]};});
 handle('serviceStart',()=>({connected:true,pid:process.pid,background:!inProcess}));
 handle('serviceStatus',()=>({connected:true,pid:process.pid,background:!inProcess,startAt:serviceStarted,autostart:app.getLoginItemSettings().openAtLogin}));

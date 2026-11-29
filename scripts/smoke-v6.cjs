@@ -1,0 +1,16 @@
+const {_electron:electron}=require('playwright-core'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),{randomUUID}=require('node:crypto');
+const {Store,atomic}=require('../lib/store.cjs');const work=path.resolve(__dirname,'../.work'),id=randomUUID().slice(0,8),root=path.join(work,'search-project-'+id),profile=path.join(work,'search-profile-'+id),s=new Store(root),project=s.create('Поиск в архиве');
+s.writeDocument('notes/evidence.md','# Проверка\n\nТочная фраза для поиска');for(let i=0;i<200;i++)s.writeArtifact(`files/sample-${i}.txt`,'Содержимое файла '+i);
+atomic(path.join(profile,'settings.json'),{projects:[project],backupEnabled:false});const env={...process.env,PROJECT_DESK_USER_DATA:profile};delete env.ELECTRON_RUN_AS_NODE;
+(async()=>{const launch=process.argv.includes('--packaged')?{executablePath:path.join(require('./package-location.cjs'),'ProjectDesk.exe'),args:[]}:{args:[path.join(__dirname,'..')]};const app=await electron.launch({...launch,env}),page=await app.firstWindow();const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  const search=async query=>{await page.locator('#project-query').fill(query);await page.locator('#project-search button.primary').click();await page.locator('#project-search button.primary').filter({hasText:'Найти'}).waitFor();};
+  try{
+    await page.locator('.project-card').click();await page.locator('#search-nav').click();await search('Точная фраза');assert.equal(await page.locator('.search-result').count(),1);
+    await search('Точная фраза');await page.getByText(/Прочитано файлов: 0/).waitFor();
+    fs.writeFileSync(s.resolve('.cache/search-v1.json'),'broken');await search('Точная фраза');await page.getByText(/сохранённая версия недоступна или повреждена/).waitFor();
+    const record=s.resolve('project.json'),original=fs.readFileSync(record);fs.writeFileSync(record,'bad');await search('Точная фраза');await page.locator('.search-results [role=alert]').waitFor();assert.equal(await page.locator('.search-result').count(),0);assert.equal(await page.locator('#project-query').inputValue(),'Точная фраза');fs.writeFileSync(record,original);await search('Точная фраза');assert.equal(await page.locator('.search-result').count(),1);
+    fs.writeFileSync(s.resolve('tasks/broken.json'),'bad');await search('Точная фраза');await page.getByText('Не удалось проверить: 1',{exact:true}).waitFor();await page.locator('.search-results details summary').click();await page.getByText(/tasks\/broken.json:/).waitFor();await page.screenshot({path:path.join(work,'search-index.png')});fs.unlinkSync(s.resolve('tasks/broken.json'));
+    await page.locator('#clear-search').click();await page.locator('#rebuild-search').click();await page.getByRole('heading',{name:'Индекс готов',exact:true}).waitFor();await page.setViewportSize({width:1000,height:750});await page.screenshot({path:path.join(work,'search-index-small.png')});
+    await search('Точная фраза');await page.locator('.search-result').click();await page.locator('#save-document').waitFor();assert.deepEqual(errors,[]);console.log('SEARCH_INDEX_UI_SMOKE_OK');
+  }catch(e){console.log(await page.locator('body').innerText());throw e;}finally{await app.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});

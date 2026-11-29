@@ -1,0 +1,7 @@
+(function(root){
+ function windows(value){const buckets=value?.rateLimitsByLimitId||{codex:value?.rateLimits};return Object.entries(buckets).flatMap(([key,b])=>b?['primary','secondary'].flatMap(slot=>{const w=b[slot];return w&&Number.isFinite(w.usedPercent)?[{...w,key,slot,remaining:Math.max(0,Math.min(100,100-w.usedPercent))}]:[];}):[]);}
+ function duration(mins){if(!Number.isFinite(mins)||mins<=0)return 'Период не указан';if(mins===10080)return 'Недельный лимит';if(mins===1440)return 'Дневной лимит';if(mins%1440===0)return 'Лимит на '+(mins/1440)+' дн.';if(mins%60===0)return 'Лимит на '+(mins/60)+' ч';return 'Лимит на '+mins+' мин';}
+ function countdown(reset,now=Date.now()){if(!Number.isFinite(reset)||reset<=0)return 'Время обновления неизвестно';const left=reset*1000-now;if(left<=0)return 'Период истёк — ожидаем свежие данные';const min=Math.ceil(left/60000),days=Math.floor(min/1440),hours=Math.floor(min%1440/60),minutes=min%60;return 'Через '+[days?days+' дн.':'',hours?hours+' ч':'',minutes?minutes+' мин':''].filter(Boolean).join(' ');}
+ function date(reset){if(!Number.isFinite(reset)||reset<=0)return 'Не указано';const d=new Date(reset*1000);return Number.isFinite(d.getTime())?d.toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}):'Не указано';}
+ const api={windows,duration,countdown,date};if(typeof module==='object'&&module.exports)module.exports=api;else root.QuotaFormat=api;
+})(typeof globalThis==='object'?globalThis:this);

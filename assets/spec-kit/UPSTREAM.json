@@ -1,0 +1,10 @@
+{
+  "name": "github/spec-kit",
+  "version": "1.4.5",
+  "tag": "v1.4.5",
+  "commit": "6ba8beefff8d6408cadd62038e92d459093e33a8",
+  "repository": "https://github.com/github/spec-kit",
+  "integration": "codex",
+  "script": "ps",
+  "generatedAt": "2026-11-29"
+}

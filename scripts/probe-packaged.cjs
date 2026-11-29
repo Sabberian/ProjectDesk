@@ -1,0 +1,10 @@
+const {Client}=require('@modelcontextprotocol/sdk/client/index.js');
+const {StdioClientTransport}=require('@modelcontextprotocol/sdk/client/stdio.js');
+const path=require('node:path');
+const fs=require('node:fs');
+const base=require('./package-location.cjs');
+const script=path.join(base,'resources',fs.existsSync(path.join(base,'resources/app'))?'app':'app.asar','mcp.cjs');
+const client=new Client({name:'probe',version:'1'});
+const transport=new StdioClientTransport({command:path.join(base,'ProjectDesk.exe'),args:[script,process.argv[2]],env:{...process.env,ELECTRON_RUN_AS_NODE:'1'},stderr:'pipe'});
+transport.stderr?.on('data',d=>console.error(d.toString()));
+(async()=>{try{await client.connect(transport);console.log((await client.listTools()).tools.map(t=>t.name));}catch(e){console.error(e.message);process.exitCode=1;}finally{await client.close();}})();

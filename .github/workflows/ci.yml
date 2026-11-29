@@ -1,0 +1,25 @@
+name: Windows checks
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      ELECTRON_DISABLE_SANDBOX: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run audit:public -- --tracked
+      - run: node --test --test-concurrency=2 tests/*.test.cjs
+      - run: npm run test:portfolio
+      - run: npm run test:pipeline
+      - run: npm run test:reviews
+      - run: npm run test:public

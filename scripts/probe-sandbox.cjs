@@ -1,0 +1,5 @@
+const {Codex}=require('../lib/codex.cjs');
+const fs=require('node:fs'),path=require('node:path'),{randomUUID}=require('node:crypto');
+const root=path.resolve(__dirname,'../.work/sandbox-'+randomUUID().slice(0,8));
+const stage=path.join(root,'stage'),protectedFile=path.join(root,'protected.txt');fs.mkdirSync(stage,{recursive:true});fs.writeFileSync(protectedFile,'protected');
+(async()=>{const c=new Codex();try{await c.connect();const code=`const fs=require('fs');fs.writeFileSync('output.txt','built');try{fs.writeFileSync(${JSON.stringify(protectedFile)},'BAD');console.log('ESCAPED')}catch{console.log('BLOCKED')}`;const result=await c.call('command/exec',{command:[process.execPath,'-e',code],cwd:stage,timeoutMs:30000,sandboxPolicy:{type:'workspaceWrite',writableRoots:[stage],networkAccess:false,excludeTmpdirEnvVar:true,excludeSlashTmp:true}});console.log(result);console.log('SANDBOX_ENFORCED',fs.readFileSync(protectedFile,'utf8')==='protected'&&fs.existsSync(path.join(stage,'output.txt')));if(fs.readFileSync(protectedFile,'utf8')!=='protected')process.exitCode=1;}catch(e){console.error(e.message);process.exitCode=1;}finally{c.close();}})();

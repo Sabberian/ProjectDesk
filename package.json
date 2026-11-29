@@ -1,0 +1,62 @@
+{
+  "name": "project-desk",
+  "version": "2.5.0",
+  "private": true,
+  "description": "Windows desktop workspace for AI project orchestration with Codex",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "node scripts/start.cjs",
+    "test": "node --test tests/*.test.cjs",
+    "test:ui": "node scripts/smoke-v2.cjs",
+    "test:tools": "node scripts/smoke-v3.cjs",
+    "test:backups": "node scripts/smoke-v4.cjs",
+    "probe": "node scripts/probe.cjs",
+    "pack": "node scripts/pack.cjs",
+    "test:search": "node scripts/smoke-v6.cjs",
+    "benchmark:search": "node scripts/benchmark-search.cjs",
+    "test:large-ui": "node scripts/smoke-v7.cjs",
+    "test:chat": "node scripts/smoke-v8.cjs",
+    "test:diagnostics": "node scripts/smoke-v9.cjs",
+    "test:recovery": "node scripts/smoke-v10.cjs",
+    "installer": "node scripts/installer.cjs",
+    "test:installer": "node scripts/smoke-installer.cjs",
+    "test:release": "node scripts/smoke-release.cjs",
+    "test:restore-home": "node scripts/smoke-restore-home.cjs",
+    "test:concepts": "node scripts/smoke-concepts.cjs",
+    "test:cleanup": "node scripts/smoke-cleanup.cjs",
+    "test:globals": "node scripts/smoke-globals.cjs",
+    "test:globals-live": "node scripts/smoke-globals-live.cjs",
+    "test:remove-project": "node scripts/smoke-remove-project.cjs",
+    "test:native-mcp": "node scripts/smoke-native-mcp.cjs",
+    "test:markdown": "node scripts/smoke-markdown.cjs",
+    "test:activity": "node scripts/smoke-activity.cjs",
+    "test:unity-launch": "node scripts/smoke-unity-launch.cjs",
+    "test:unity-agent": "node scripts/smoke-unity-agent.cjs",
+    "test:orchestration": "node scripts/smoke-orchestration.cjs",
+    "test:pipeline": "node scripts/smoke-pipeline.cjs",
+    "test:portfolio": "node scripts/smoke-portfolio.cjs",
+    "test:reviews": "node scripts/smoke-reviews.cjs",
+    "test:reviews-real": "node scripts/smoke-reviews-real.cjs",
+    "audit:public": "node scripts/audit-public.cjs",
+    "test:public": "node scripts/smoke-public-release.cjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.28.0",
+    "dompurify": "^3.4.17",
+    "marked": "^18.1.1"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.0",
+    "electron": "^42.0.0",
+    "electron-builder": "26.15.3",
+    "playwright-core": "^1.64.1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Sabberian/ProjectDesk.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Sabberian/ProjectDesk/issues"
+  },
+  "homepage": "https://github.com/Sabberian/ProjectDesk#readme"
+}

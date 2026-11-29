@@ -1,0 +1,2 @@
+const {Codex}=require('../lib/codex.cjs');
+(async()=>{const c=new Codex(process.env.PROJECT_DESK_CODEX||'codex');try {console.log('initialize',await c.connect()); const a=await c.call('account/read',{refreshToken:false}); console.log('account',{authMode:a.account?.type,plan:a.account?.planType,requiresOpenaiAuth:a.requiresOpenaiAuth});console.log('limits',JSON.stringify(await c.call('account/rateLimits/read')));}catch(e){console.error(e.message);process.exitCode=1;}finally{c.close();}})();

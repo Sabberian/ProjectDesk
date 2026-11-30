@@ -43,6 +43,10 @@ setInterval(async()=>{
     if(action==='question'){
       send({id:'question-'+turn,method:'item/tool/requestUserInput',params:{threadId:thread,questions:[{id:'choice',question:'Какой вариант?',options:[{label:'Первый'},{label:'Второй'}]}]}});
     }
+    if(action==='long-answer'||action==='continue-answer'){
+      const delta=(action==='long-answer'?'Ответ исполнителя.':'Продолжение ответа.')+'\n\n'+'Потоковый абзац.\n\n'.repeat(35);
+      notify('item/agentMessage/delta',{threadId:thread,itemId:'worker-stream',delta});
+    }
     if(action==='complete'){
       const root=bridgeEnv.PROJECT_DESK_SESSION.split('::worker:')[0],store=new Store(root),task=store.task(taskId);
       const response=await fetch(bridgeEnv.PROJECT_DESK_BRIDGE,{method:'POST',headers:{Authorization:'Bearer '+bridgeEnv.PROJECT_DESK_BRIDGE_TOKEN,'Content-Type':'application/json'},body:JSON.stringify({root,session:bridgeEnv.PROJECT_DESK_SESSION,action:'agentMutation',tool:'task_save',args:{id:taskId,revision:task.revision,status:'done'}})});

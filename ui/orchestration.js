@@ -20,10 +20,17 @@
       const worker = workerId ? await api('workerSnapshot', root, workerId) : null;
       teams.set(root, team);
       if (worker) workers.set(workerKey(root, workerId), worker);
-      const nextView = JSON.stringify([root, team, worker]);
+      const {resources, ...queue} = team;
+      const nextView = JSON.stringify([root, queue, worker]);
+      if (state.project?.root === root && state.page === 'chat') {
+        const values = resourceValues(resources);
+        $('.team-rail')?.querySelectorAll('.resource-metrics strong').forEach((el,index) => {
+          if (el.textContent !== values[index]) el.textContent = values[index];
+        });
+      }
       if (state.project?.root === root && nextView !== lastView && !$('#modal').open) {
         lastView = nextView;
-        render();
+        requestLiveRender();
       }
     } catch (e) { if (state.project?.root === root) error(e); }
     finally { loading = false; }
@@ -39,15 +46,15 @@
       const role=message.role==='user'?'Ты / супервизор':message.role==='assistant'?(job.role?({code:'Ревьюер кода',integration:'Интеграционный тестер',ux:'UX/UI-ревьюер',requirements:'Проверяющий требования',domain:'Профильный ревьюер'}[job.role]||'Ревьюер'):'Исполнитель'):'Система';
       return '<article data-worker-message="'+esc(message.id)+'" class="message '+esc(message.role)+'"><div class="role">'+role+'</div><div class="chat-markdown message-text">'+chatMarkdownHTML(message.text)+'</div>'+(message.truncated?'<button class="secondary" data-worker-full="'+esc(message.id)+'">Читать полностью</button>':'')+'</article>';
     }).join('');
-    const fragments = Object.values(data.fragments).map(text => '<article class="message assistant"><div class="role">Исполнитель</div><div class="chat-markdown message-text">'+chatMarkdownHTML(text)+'</div></article>').join('');
+    const fragments = Object.entries(data.fragments).map(([id,text]) => '<article class="message assistant" data-worker-message="'+esc(id)+'"><div class="role">Исполнитель</div><div class="chat-markdown message-text">'+chatMarkdownHTML(text)+'</div></article>').join('');
     const question = data.question || (!['running','starting'].includes(job.status) && chatTextQuestion(data.chat.findLast(m=>m.role==='assistant'||m.role==='user')?.role==='assistant' ? data.chat.findLast(m=>m.role==='assistant').text : ''));
     const questions = question?.questions || (question ? [question] : []);
     return '<section class="worker-pane" aria-label="Чат исполнителя"><div class="worker-heading"><div><h2>'+esc(job.title)+'</h2><span class="small muted">'+esc(labels[job.status])+' · отдельный чат'+'</span></div><button class="secondary" id="worker-stop">Остановить</button></div>'+
-      '<div class="worker-messages">'+messages+fragments+'</div><p class="small muted" role="status">'+esc(data.activity?.text || job.reason || '')+'</p>'+
+      '<div class="worker-messages" data-scroll-scope="'+esc(id)+'">'+messages+fragments+'</div><p class="small muted" role="status">'+esc(data.activity?.text || job.reason || '')+'</p>'+
       (job.inbox.length ? '<p class="small muted">Сообщений для следующего шага: '+job.inbox.length+'</p>' : '')+
       (questions.length ? '<form id="worker-question" class="agent-question-card"><strong>Вопрос исполнителя</strong>'+questions.map((q,i)=>'<label for="worker-answer-'+i+'">'+esc(q.question)+'</label><div class="agent-question-options">'+(q.options||[]).map((o,j)=>'<button type="button" class="secondary" data-worker-option="'+i+':'+j+'">'+esc(o.label)+'</button>').join('')+'</div><input id="worker-answer-'+i+'" aria-label="Свой ответ" required value="'+esc(drafts.get(workerKey(root,id)+':q'+i)||'')+'">').join('')+'<button class="primary" type="submit">Отправить ответ</button></form>' : '')+
       (data.consent ? '<div class="setting-box"><p>Исполнитель ожидает подтверждения</p><p>'+esc(data.consent.message)+'</p><button id="worker-open-consent" class="primary">Посмотреть запрос</button></div>' : '')+
-      '<form id="worker-chat-form" class="composer"><label for="worker-chat-input">Сообщение исполнителю</label><textarea id="worker-chat-input" placeholder="Уточнить задачу или продолжить работу…">'+esc(drafts.get(workerKey(root,id))||'')+'</textarea><div class="composer-footer"><span class="small muted">Во время работы сообщение попадёт в очередь следующего шага</span><button class="primary" type="submit" '+(job.status==='cancelled'?'disabled':'')+'>Отправить</button></div></form></section>';
+      '<form id="worker-chat-form" class="composer"><label for="worker-chat-input">Сообщение исполнителю</label><textarea id="worker-chat-input" data-scroll-scope="'+esc(id)+'" placeholder="Уточнить задачу или продолжить работу…">'+esc(drafts.get(workerKey(root,id))||'')+'</textarea><div class="composer-footer"><span class="small muted">Во время работы сообщение попадёт в очередь следующего шага</span><button class="primary" type="submit" '+(job.status==='cancelled'?'disabled':'')+'>Отправить</button></div></form></section>';
   }
 
   function currentAction(text) {
@@ -68,6 +75,12 @@
     return text;
   }
 
+  function resourceValues({freeMB,cpuUsage,gpu}) {
+    const gigabytes = mb => Math.round(mb / 1024 * 10) / 10 + ' ГБ';
+    return [gigabytes(freeMB), cpuUsage === null ? '—' : cpuUsage + '%',
+      gpu ? gigabytes(gpu.freeMB) + ' свободно' : 'Нет данных'];
+  }
+
   function railHTML(team) {
     if (!team) return '<p class="small muted" role="status">Подключаем команду…</p>';
     const running = team.jobs.filter(job => ['starting', 'running'].includes(job.status));
@@ -81,6 +94,7 @@
         '<span class="team-worker-top"><span class="worker-number">'+(job.role?({code:'Ревью кода',integration:'Тестер интеграций',ux:'UX/UI-ревью',requirements:'Требования',domain:'Профильное ревью'}[job.role]||'Ревьюер'):'Исполнитель '+String(index).padStart(2,'0'))+'</span><span class="team-worker-status">'+esc(status)+'</span></span>'+
         '<strong>'+esc(job.title)+'</strong><span class="worker-action" title="'+esc(job.activity?.text||action)+'">'+esc(action)+'</span></button>';
     }
+    const [memory,cpu,vram] = resourceValues(team.resources);
     return '<div class="team-title"><div><h2>Команда</h2><p class="small muted">Исполнители проекта</p></div><span class="team-live-count">'+running.length+' в работе</span></div>'+
       (running.length?'<div class="team-group">'+running.map(card).join('')+'</div>':'')+
       (pending.length?'<div class="team-group"><h3 class="team-section-label">Ожидают · '+pending.length+'</h3>'+pending.map(card).join('')+'</div>':'')+
@@ -88,7 +102,7 @@
       (completed.length?'<details class="team-completed" data-ui-detail="completed-workers" '+(completed.some(job=>job.id===selected())?'open':'')+'><summary>Завершённые <span>'+completed.length+'</span></summary>'+completed.map(card).join('')+'</details>':'')+
       (team.reviewError?'<p class="error-text">Оркестратор ожидает продолжения: '+esc(team.reviewError)+'</p>':'')+
       '<details class="team-settings" data-ui-detail="team-settings"><summary>Ресурсы и очередь <span class="queue-state">'+(team.enabled?'Активна':'Пауза')+'</span></summary>'+
-        '<div class="resource-metrics"><div><span>Свободная память</span><strong>'+Math.round(team.resources.freeMB/1024*10)/10+' ГБ</strong></div><div><span>Загрузка CPU</span><strong>'+(team.resources.cpuUsage===null?'—':team.resources.cpuUsage+'%')+'</strong></div><div><span>Видеопамять</span><strong>'+(team.resources.gpu?Math.round(team.resources.gpu.freeMB/1024*10)/10+' ГБ свободно':'Нет данных')+'</strong></div></div>'+
+        '<div class="resource-metrics"><div><span>Свободная память</span><strong>'+memory+'</strong></div><div><span>Загрузка CPU</span><strong>'+cpu+'</strong></div><div><span>Видеопамять</span><strong>'+vram+'</strong></div></div>'+
         '<div class="team-controls"><label for="team-max">Параллельных агентов</label><select id="team-max">'+[1,2,3,4].map(n=>'<option '+(n===team.maxAgents?'selected':'')+'>'+n+'</option>').join('')+'</select><button class="secondary" id="team-toggle">'+(team.enabled?'Приостановить очередь':'Включить очередь')+'</button><button class="danger" id="team-stop-all">Остановить всех</button></div>'+
         '<p class="small muted">Резерв памяти — 2 ГБ. До '+team.globalMaxAgents+' исполнителей во всех проектах. Ресурсы задачи задаются на доске.</p></details>';
   }
@@ -96,9 +110,6 @@
   render = function() {
     const focus = document.activeElement;
     const savedFocus = focus?.id?.startsWith('worker-') && /INPUT|TEXTAREA/.test(focus.tagName) ? {id:focus.id,start:focus.selectionStart,end:focus.selectionEnd} : null;
-    const railScroll=$('.team-rail')?.scrollTop||0;
-    const oldScroll = $('.worker-messages');
-    const scroll = oldScroll ? {top:oldScroll.scrollTop,nearBottom:oldScroll.scrollHeight-oldScroll.scrollTop-oldScroll.clientHeight<70} : null;
     originalRender();
     const root = state.project?.root;
     if(!root){
@@ -140,7 +151,7 @@
     const worker=teams.get(root)?.jobs.find(j=>j.id===selected());
     tabs.innerHTML='<button class="'+(!selected()?'primary':'secondary')+'" id="orchestrator-tab">Оркестратор</button>'+(worker?'<span class="badge">Исполнитель · '+esc(worker.title)+'</span>':'<span class="small muted">Планирование и управление разработкой</span>');
     layout.before(shell);shell.append(main);main.append(tabs,layout);
-    const rail=document.createElement('aside');rail.className='team-rail';rail.setAttribute('aria-label','Агенты проекта');rail.innerHTML=railHTML(teams.get(root));shell.append(rail);rail.scrollTop=railScroll;
+    const rail=document.createElement('aside');rail.className='team-rail';rail.setAttribute('aria-label','Агенты проекта');rail.innerHTML=railHTML(teams.get(root));shell.append(rail);
     if (selected()) { layout.hidden=true;const pane=document.createElement('div');pane.className='worker-container';pane.innerHTML=workerHTML(root,selected());main.append(pane); }
     $('#orchestrator-tab').onclick=()=>{selections.delete(root);render();};
     rail.querySelectorAll('[data-worker]').forEach(button=>button.onclick=()=>{selections.set(root,button.dataset.worker);render();loadTeam();});
@@ -148,8 +159,6 @@
     $('#team-toggle')?.addEventListener('click',async()=>{try{await api('teamConfigure',root,{enabled:!teams.get(root).enabled});await loadTeam();}catch(e){error(e);}});
     $('#team-stop-all')?.addEventListener('click',async()=>{try{await api('teamPause',root);await loadTeam();}catch(e){error(e);}});
     bindWorker(root);
-    const messages=$('.worker-messages');
-    if(messages)messages.scrollTop=scroll&&!scroll.nearBottom?scroll.top:messages.scrollHeight;
     if(savedFocus){const input=document.getElementById(savedFocus.id);if(input){input.focus({preventScroll:true});if(input.type!=='number')input.setSelectionRange(savedFocus.start,savedFocus.end);}}
     if(!teams.has(root))loadTeam();
   };

@@ -1,5 +1,8 @@
 param([Parameter(Mandatory=$true)][string]$Plan)
 $ErrorActionPreference = 'Stop'
+# The desktop application may inherit PowerShell 7 module directories.
+# Use Windows PowerShell's own modules for a predictable helper session.
+$env:PSModulePath = Join-Path $PSHOME 'Modules'
 function FullPath([string]$Value) { return [IO.Path]::GetFullPath($Value).TrimEnd([IO.Path]::DirectorySeparatorChar) }
 function Under([string]$Base,[string]$Value) { return (FullPath $Value).StartsWith((FullPath $Base) + [IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase) }
 function SafePath([string]$Value) {
@@ -16,11 +19,16 @@ function SafePath([string]$Value) {
 }
 $planPath = FullPath $Plan
 SafePath $planPath
-$job = Get-Content -LiteralPath $planPath -Raw | ConvertFrom-Json
+$job = Get-Content -LiteralPath $planPath -Encoding UTF8 -Raw | ConvertFrom-Json
 $dataRoot = FullPath $job.dataHome
 $jobRoot = FullPath (Join-Path $dataRoot 'updates/jobs')
 if (!(Under $jobRoot $planPath) -or $job.format -ne 'project-desk-update-job' -or $job.state -ne 'installing') { throw 'Invalid update job' }
+if ($job.launchNonce -notmatch '^[a-f0-9-]{36}$') { throw 'Missing launch authorization' }
+Set-Location -LiteralPath ([IO.Path]::GetDirectoryName($PSCommandPath))
 function SaveJob([string]$State,[string]$Message='') {
+  $current = Get-Content -LiteralPath $planPath -Encoding UTF8 -Raw | ConvertFrom-Json
+  if ($current.state -ne 'installing' -or $current.launchNonce -ne $job.launchNonce) { return }
+  $job = $current
   $job.state = $State
   $job.updatedAt = [DateTime]::UtcNow.ToString('o')
   $job.error = $Message
@@ -85,7 +93,30 @@ try {
   $installerPath = FullPath $job.installer.file
   if (!(Under (Join-Path $dataRoot 'updates/installers') $installerPath)) { throw 'Installer outside verified cache' }
   SafePath $installerPath
-  if ((Get-FileHash -LiteralPath $installerPath -Algorithm SHA256).Hash.ToLowerInvariant() -ne $job.installer.sha256) { throw 'Installer checksum mismatch' }
+  $sha256 = [Security.Cryptography.SHA256]::Create()
+  $stream = [IO.File]::OpenRead($installerPath)
+  try { $installerDigest = [BitConverter]::ToString($sha256.ComputeHash($stream)).Replace('-','').ToLowerInvariant() }
+  finally { $stream.Dispose(); $sha256.Dispose() }
+  if ($installerDigest -ne $job.installer.sha256) { throw 'Installer checksum mismatch' }
+  $readyPath = $planPath + '.ready'
+  $readyTemp = $readyPath + '.' + $job.launchNonce
+  $ready = @{pid=$PID;nonce=$job.launchNonce} | ConvertTo-Json -Compress
+  [IO.File]::WriteAllText($readyTemp,$ready,(New-Object Text.UTF8Encoding($false)))
+  Move-Item -LiteralPath $readyTemp -Destination $readyPath -Force
+
+  # Startup confirmation and permission to install are separate. A parent
+  # that fails to receive confirmation never has its installer run later.
+  $deadline = [DateTime]::UtcNow.AddSeconds(30)
+  do {
+    if (Test-Path -LiteralPath ($planPath + '.go')) {
+      $go = Get-Content -LiteralPath ($planPath + '.go') -Encoding UTF8 -Raw | ConvertFrom-Json
+      if ($go.id -eq $job.id -and $go.pid -eq $PID -and $go.nonce -eq $job.launchNonce) { break }
+    }
+    if ([DateTime]::UtcNow -gt $deadline) { throw 'Project Desk did not authorize installation' }
+    Start-Sleep -Milliseconds 100
+  } while ($true)
+  $job = Get-Content -LiteralPath $planPath -Encoding UTF8 -Raw | ConvertFrom-Json
+  Write-Output 'Helper ready; waiting for Project Desk to exit'
   $deadline = [DateTime]::UtcNow.AddSeconds(60)
   do {
     $remaining = @($job.waitPids | ForEach-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue } | Where-Object { $_.Path -eq $job.appExe })
@@ -93,6 +124,7 @@ try {
     if ([DateTime]::UtcNow -gt $deadline) { throw 'Close Project Desk before updating' }
     Start-Sleep -Milliseconds 300
   } while ($true)
+  Write-Output 'Starting verified installer'
   $installerProcess = Start-Process -FilePath $installerPath -ArgumentList '/S /currentuser' -WindowStyle Hidden -PassThru
   if (!$installerProcess.WaitForExit(300000)) { throw 'Installer is still running; inspect it before retrying' }
   $installerProcess.Refresh()
@@ -100,7 +132,8 @@ try {
   ReplaceProfile
   $env:PROJECT_DESK_USER_DATA = $dataRoot
   Remove-Item Env:ELECTRON_RUN_AS_NODE,Env:NODE_OPTIONS,Env:PROJECT_DESK_TEST_IN_PROCESS,Env:PROJECT_DESK_TEST_MODE,Env:PROJECT_DESK_TEST_FIXTURE -ErrorAction SilentlyContinue
-  Start-Process -FilePath $job.appExe -WindowStyle Normal | Out-Null
+  Write-Output 'Installer finished; starting Project Desk'
+  Start-Process -FilePath $job.appExe -WorkingDirectory ([IO.Path]::GetDirectoryName($job.appExe)) -WindowStyle Normal | Out-Null
   $deadline = [DateTime]::UtcNow.AddSeconds(120)
   do {
     if ((ServiceVersion) -eq $job.toVersion) { SaveJob 'installed'; exit 0 }
@@ -108,6 +141,7 @@ try {
     Start-Sleep -Milliseconds 500
   } while ($true)
 } catch {
+  [Console]::Error.WriteLine($_.Exception.Message)
   SaveJob 'failed' $_.Exception.Message
   exit 1
 }

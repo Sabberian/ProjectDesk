@@ -20,8 +20,8 @@
       day=next;issue='';
       const available=new Map(day.suggestions.map(t=>[key(t),t.revision]));
       for(const [id,row] of selected)if(available.get(id)!==row.revision)selected.delete(id);
-      if(redraw&&changed&&(current()||primary())&&!$('#modal').open&&!approving)render();
-    }catch(e){issue=e.message;if(current()&&redraw)render();}
+      if(redraw&&changed&&(current()||primary())&&!$('#modal').open&&!approving)requestLiveRender();
+    }catch(e){issue=e.message;if(current()&&redraw)requestLiveRender();}
     finally{loading=false;}
   }
 

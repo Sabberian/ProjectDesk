@@ -16,7 +16,7 @@
       cache.set(root, value);
       const signature = JSON.stringify(value);
       if (state.project?.root === root && rendered.get(root) !== signature && !$('#modal').open) {
-        render();
+        requestLiveRender();
         rendered.set(root, signature);
       }
     } catch (e) { if(state.project?.root===root)error(e); }
@@ -35,7 +35,7 @@
     return '<form class="human-decision agent-question-card" '+(first?'id="agent-question-card"':'')+' data-decision="'+esc(decision.id)+'"><fieldset '+(sending.has(key)?'disabled':'')+'><legend>'+esc(source)+(work?' · '+esc(work.title):'')+'</legend>'+
       decision.questions.map((question,index)=>'<label for="decision-'+esc(decision.id)+'-'+index+'">'+esc(question.question)+'</label><div class="decision-options">'+(question.options||[]).map((option,choice)=>
         '<button type="button" class="'+(decision.kind==='plan'&&choice===0?'primary':'secondary')+'" data-decision-choice="'+index+':'+choice+'">'+esc(option.label)+(option.description?'<small>'+esc(option.description)+'</small>':'')+'</button>').join('')+'</div><input id="decision-'+esc(decision.id)+'-'+index+'" data-answer-index="'+index+'" placeholder="'+(decision.kind==='plan'?'Уточнение к плану или свой ответ':'Свой ответ')+'" aria-label="Свой ответ" value="'+esc(values[question.id]||'')+'" required>').join('')+
-      (decision.context?'<details class="decision-context"><summary>Контекст запроса</summary><p>'+esc(decision.context)+'</p></details>':'')+
+      (decision.context?'<details class="decision-context" data-ui-detail="decision-'+esc(decision.id)+'"><summary>Контекст запроса</summary><p>'+esc(decision.context)+'</p></details>':'')+
       '<button class="secondary" type="submit">Отправить ответ</button></fieldset></form>';
   }
 
@@ -131,7 +131,6 @@
   render=function(){
     const focused=document.activeElement;
     const focus=focused?.id?.startsWith('decision-')?{id:focused.id,start:focused.selectionStart,end:focused.selectionEnd}:null;
-    const oldScroll=$('.human-inbox')?.scrollTop||0;
     baseRender();
     const root=state.project?.root;
     if(!root)return;
@@ -176,7 +175,6 @@
       }
     }
     if(data)bindDecisions(root,data);
-    const inbox=$('.human-inbox');if(inbox)inbox.scrollTop=oldScroll;
     if(focus){const input=document.getElementById(focus.id);if(input){input.focus({preventScroll:true});input.setSelectionRange(focus.start,focus.end);}}
     if(previousRoot!==root||!data){previousRoot=root;load();}
   };
@@ -203,7 +201,6 @@
       (message.truncated?'<button class="secondary" data-worker-full="'+esc(message.id)+'">Читать полностью</button>':'')+'</article>').join('');
   }
   render=function(){
-    const old=$('.worker-messages'),scroll=old?{top:old.scrollTop,bottom:old.scrollHeight-old.scrollTop-old.clientHeight<80,worker:lastWorker}:null;
     baseRender();
     const root=state.project?.root,id=$('.team-worker.selected')?.dataset.worker,container=$('.worker-messages');
     if(!root||!id||!container)return;
@@ -224,20 +221,14 @@
       if(!oldest)return;
       loading.add(context);
       controls.querySelector('button').disabled=true;
-      const height=container.scrollHeight,top=container.scrollTop;
       try{
         const page=await api('workerHistory',root,id,{beforeId:oldest,limit:80});
         const previous=histories.get(context)?.entries||[],known=new Set(previous.map(message=>message.id));
         histories.set(context,{entries:[...page.entries.filter(message=>!known.has(message.id)),...previous],end:!page.nextBeforeId});
-        render();
-        const current=$('.worker-messages');
-        if(current&&key(state.project.root,$('.team-worker.selected')?.dataset.worker)===context)current.scrollTop=top+current.scrollHeight-height;
       }catch(e){error(e);}
       finally{loading.delete(context);if(state.project?.root===root)render();}
     };
     controls.querySelector('#worker-latest')?.addEventListener('click',()=>{histories.delete(lastWorker);render();$('.worker-messages').scrollTop=$('.worker-messages').scrollHeight;});
-    if(scroll?.worker===lastWorker)container.scrollTop=scroll.bottom?container.scrollHeight:scroll.top;
-    else container.scrollTop=container.scrollHeight;
   };
   document.addEventListener('click',async event=>{
     const button=event.target.closest('[data-worker-full]');

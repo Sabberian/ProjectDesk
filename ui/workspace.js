@@ -81,7 +81,7 @@
       const toggle=document.createElement('button');toggle.id='doc-mode';toggle.textContent=state.docMode==='preview'?'Редактировать':'Просмотр';actions.append(toggle);
       toggle.onclick=()=>{state.docMode=state.docMode==='edit'?'preview':'edit';render();};
       const historyButton=document.createElement('button');historyButton.textContent='Версии';historyButton.id='document-history';historyButton.onclick=async()=>{try{await loadHistory();state.historyEntries=state.historyEntries.filter(e=>e.path===state.doc);state.docDirty&&toast('Сначала сохрани изменения');if(state.docDirty)return;await baseNavigate('history');}catch(e){error(e);}};actions.append(historyButton);
-      if(state.docMode==='preview'){editor.hidden=true;const preview=document.createElement('article');preview.className='markdown';preview.id='markdown-preview';editor.after(preview);markdown(state.docText,preview);}
+      if(state.docMode==='preview'){editor.hidden=true;const preview=document.createElement('article');preview.className='markdown';preview.id='markdown-preview';preview.dataset.scrollScope=state.doc;editor.after(preview);markdown(state.docText,preview);}
       // Replace old handlers so every save uses optimistic concurrency.
       $('#save-document').replaceWith($('#save-document').cloneNode(true));
       $('#save-document').onclick=async()=>{try{const root=state.project.root,p=state.doc;const saved=await api('documentWrite',root,p,state.docText,state.docHash);state.docHash=saved.hash;state.docDirty=false;$('#save-state').textContent='Сохранено';toast('Документ сохранён');}catch(e){error(e);}};

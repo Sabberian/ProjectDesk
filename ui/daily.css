@@ -85,3 +85,4 @@ textarea:focus-visible, summary:focus-visible {
 @media (prefers-reduced-motion: reduce) {
   #day-chat-entry, .day-tabs button, .day-task { transition: none; }
 }
+.sidebar-scroll, .team-rail { overscroll-behavior-y: contain; }

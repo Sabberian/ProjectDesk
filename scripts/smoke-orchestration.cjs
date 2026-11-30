@@ -26,7 +26,7 @@ const wait=async fn=>{const until=Date.now()+20000;while(Date.now()<until){if(aw
       const {Codex}=process.mainModule.require('./lib/codex.cjs'),{spawn}=process.mainModule.require('node:child_process');
       Codex.prototype.launch=function(){return spawn(process.execPath,[fixture],{windowsHide:true,stdio:['pipe','pipe','pipe'],env:{...process.env,ELECTRON_RUN_AS_NODE:'1',DESK_TEAM_CONTROL:control,DESK_TEAM_LOG:log}});};
     },{fixture:path.join(__dirname,'fixtures/team-server.cjs'),control,log});
-    await page.locator('.project-card').click();
+    await page.locator('[data-project="'+store.project().id+'"]').click();
     await page.locator('.nav[data-nav=chat]').click();
     await page.locator('.team-rail').waitFor();
     await page.locator('.chat-welcome').waitFor();
@@ -76,13 +76,44 @@ const wait=async fn=>{const until=Date.now()+20000;while(Date.now()<until){if(aw
     await page.locator('#orchestrator-tab').click();
     await wait(()=>fs.readFileSync(log,'utf8').includes('Получены отчёты исполнителей'));
     await page.locator('[data-worker="'+third.id+'"]').click();
-    await page.locator('#worker-chat-input').fill('Черновик исполнителя');
+    const transcript=page.locator('.worker-messages');
+    atomic(control,{[tasks[2].id]:'long-answer'});
+    await transcript.getByText('Ответ исполнителя.').waitFor();
+    const workerPosition=await transcript.evaluate(el=>{
+      el.scrollTop=el.scrollHeight-el.clientHeight-40;
+      return el.scrollTop;
+    });
+    assert.ok(workerPosition>0);
+    atomic(control,{[tasks[2].id]:'continue-answer'});
+    await transcript.getByText('Продолжение ответа.').waitFor();
+    assert.equal(await transcript.evaluate(el=>el.scrollTop),workerPosition);
+    const workerDraft=Array.from({length:100},(_,i)=>`Черновик исполнителя ${i+1}`).join('\n');
+    const workerInput=page.locator('#worker-chat-input');
+    await workerInput.fill(workerDraft);
+    const workerScroll=await workerInput.evaluate(input=>{
+      input.setSelectionRange(2,12,'backward');
+      input.scrollTop=350;
+      return input.scrollTop;
+    });
+    assert.ok(workerScroll>0);
+    await page.evaluate(()=>render());
     await page.waitForTimeout(2300);
-    assert.equal(await page.locator('#worker-chat-input').inputValue(),'Черновик исполнителя');
+    assert.equal(await workerInput.inputValue(),workerDraft);
+    assert.deepEqual(await workerInput.evaluate(input=>[input.scrollTop,input.selectionStart,input.selectionEnd,input.selectionDirection]),[workerScroll,2,12,'backward']);
     await page.setViewportSize({width:1280,height:900});
     await page.screenshot({path:path.join(work,'orchestrator-team.png')});
     await page.setViewportSize({width:950,height:720});
     await page.screenshot({path:path.join(work,'orchestrator-team-compact.png')});
+    const teamRail=page.locator('.team-rail');
+    await teamRail.locator('.team-settings > summary').click();
+    await teamRail.locator('.resource-metrics strong').first().waitFor();
+    const teamPosition=await teamRail.evaluate(el=>{
+      el.scrollTop=el.scrollHeight;
+      return el.scrollTop;
+    });
+    assert.ok(teamPosition>0);
+    await page.evaluate(()=>render());
+    assert.equal(await teamRail.evaluate(el=>el.scrollTop),teamPosition);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
     assert.equal(await page.locator('#worker-chat-form button').isVisible(),true);
     await page.setViewportSize({width:1280,height:900});
@@ -102,7 +133,7 @@ const wait=async fn=>{const until=Date.now()+20000;while(Date.now()<until){if(aw
     assert.deepEqual(store.task(tasks[1].id).dependsOn,[tasks[0].id]);
     assert.deepEqual(store.task(tasks[1].id).execution.writePaths,['files/design-final']);
     await page.reload();
-    await page.locator('.project-card').click();
+    await page.locator('[data-project="'+store.project().id+'"]').click();
     const recovered=await api('teamState',store.root);
     assert.equal(recovered.enabled,false);
     assert.ok(!recovered.jobs.some(j=>['running','starting'].includes(j.status)));

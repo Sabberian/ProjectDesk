@@ -13,6 +13,7 @@ test('connections accept stdio and HTTP and reject reserved IDs or embedded pass
 test('recipe paths and limits are normalized without shell splitting',()=>{
   const r=cleanRecipe({id:'build',name:'Build',command:'node',args:['script with spaces.js'],source:'files/workspace',output:'dist'});assert.deepEqual(r.args,['script with spaces.js']);
   assert.throws(()=>cleanRecipe({...r,source:'notes'}));assert.throws(()=>cleanRecipe({...r,output:'../notes'}));assert.throws(()=>cleanRecipe({...r,timeoutSec:601}));
+  assert.equal(cleanRecipe({...r,workspaceMB:4096}).workspaceMB,4096);assert.throws(()=>cleanRecipe({...r,workspaceMB:-1}));assert.throws(()=>cleanRecipe({...r,workspaceMB:8193}));assert.throws(()=>cleanRecipe({...r,workspaceMB:'4096'}));
 });
 test('changes invalidate activation fingerprints and secrets remain environment references',()=>{
   const c=cleanConnection({id:'asset',name:'Asset',type:'http',url:'https://example.com/mcp',tokenEnv:'ASSET_TOKEN'});
@@ -28,6 +29,6 @@ test('connection check speaks to a real local MCP server',async()=>{
 test('connection check supports streamable HTTP',async()=>{
   const http=require('node:http');const {Server}=require('@modelcontextprotocol/sdk/server/index.js');const {StreamableHTTPServerTransport}=require('@modelcontextprotocol/sdk/server/streamableHttp.js');const {ListToolsRequestSchema}=require('@modelcontextprotocol/sdk/types.js');
   const transport=new StreamableHTTPServerTransport({sessionIdGenerator:()=>require('node:crypto').randomUUID()});const mcp=new Server({name:'http-fixture',version:'1'},{capabilities:{tools:{}}});mcp.setRequestHandler(ListToolsRequestSchema,async()=>({tools:[{name:'http_ping',inputSchema:{type:'object',properties:{}}}]}));await mcp.connect(transport);
-  const server=http.createServer((req,res)=>transport.handleRequest(req,res).catch(()=>{if(!res.headersSent)res.writeHead(500);res.end();}));await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const server=http.createServer((req,res)=>transport.handleRequest(req,res).catch(()=>{if(!res.headersSent)res.writeHead(500);res.end();}));await new Promise(resolve=>server.listen(Number(process.env.PROJECT_DESK_HTTP_FIXTURE_PORT)||0,'127.0.0.1',resolve));
   try{const result=await testConnection({id:'http',name:'HTTP',type:'http',url:`http://127.0.0.1:${server.address().port}/mcp`},process.execPath);assert.equal(result.tools[0].name,'http_ping');}finally{await mcp.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
 });

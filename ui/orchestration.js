@@ -2,8 +2,8 @@
 (() => {
   const originalRender = render;
   const originalTaskDialog = taskDialog;
-  const teams = new Map(), workers = new Map(), selections = new Map(), drafts = new Map();
-  const labels = { queued: 'В очереди', starting: 'Запускается', running: 'Работает', waiting: 'Нужен ответ', paused: 'Приостановлен', done: 'Готово', failed: 'Ошибка', cancelled: 'Отменён' };
+  const teams = new ViewCache(3), workers = new ViewCache(3), selections = new Map(), drafts = new Map();
+  const labels = { queued: 'В очереди', starting: 'Запускается', running: 'Работает', waiting: 'Нужен ответ', paused: 'Приостановлен', done: 'Готово', failed: 'Ошибка', cancelling: 'Проверяется отмена', cancelled: 'Отменён' };
   let loading = false;
   let lastView = '';
 
@@ -12,7 +12,7 @@
 
   async function loadTeam() {
     const root = state.project?.root;
-    if (!root || loading || !['chat', 'overview', 'board'].includes(state.page)) return;
+    if (!root || document.hidden || loading || !['chat', 'overview', 'board'].includes(state.page)) return;
     loading = true;
     try {
       const team = await api('teamState', root);
@@ -54,7 +54,7 @@
       (job.inbox.length ? '<p class="small muted">Сообщений для следующего шага: '+job.inbox.length+'</p>' : '')+
       (questions.length ? '<form id="worker-question" class="agent-question-card"><strong>Вопрос исполнителя</strong>'+questions.map((q,i)=>'<label for="worker-answer-'+i+'">'+esc(q.question)+'</label><div class="agent-question-options">'+(q.options||[]).map((o,j)=>'<button type="button" class="secondary" data-worker-option="'+i+':'+j+'">'+esc(o.label)+'</button>').join('')+'</div><input id="worker-answer-'+i+'" aria-label="Свой ответ" required value="'+esc(drafts.get(workerKey(root,id)+':q'+i)||'')+'">').join('')+'<button class="primary" type="submit">Отправить ответ</button></form>' : '')+
       (data.consent ? '<div class="setting-box"><p>Исполнитель ожидает подтверждения</p><p>'+esc(data.consent.message)+'</p><button id="worker-open-consent" class="primary">Посмотреть запрос</button></div>' : '')+
-      '<form id="worker-chat-form" class="composer"><label for="worker-chat-input">Сообщение исполнителю</label><textarea id="worker-chat-input" data-scroll-scope="'+esc(id)+'" placeholder="Уточнить задачу или продолжить работу…">'+esc(drafts.get(workerKey(root,id))||'')+'</textarea><div class="composer-footer"><span class="small muted">Во время работы сообщение попадёт в очередь следующего шага</span><button class="primary" type="submit" '+(job.status==='cancelled'?'disabled':'')+'>Отправить</button></div></form></section>';
+      '<form id="worker-chat-form" class="composer"><label for="worker-chat-input">Сообщение исполнителю</label><textarea id="worker-chat-input" data-scroll-scope="'+esc(id)+'" placeholder="Уточнить задачу или продолжить работу…">\n'+esc(drafts.get(workerKey(root,id))||'')+'</textarea><div class="composer-footer"><span class="small muted">Во время работы сообщение попадёт в очередь следующего шага</span><button class="primary" type="submit" '+(job.status==='cancelled'?'disabled':'')+'>Отправить</button></div></form></section>';
   }
 
   function currentAction(text) {
@@ -168,10 +168,11 @@
     if(!data||!$('#worker-chat-form'))return;
     const key=workerKey(root,id);
     $('#worker-chat-input').oninput=event=>drafts.set(key,event.target.value);
+    $('#worker-chat-input').attachmentDraft={get:()=>drafts.get(key)||'',set:value=>drafts.set(key,value)};
     $('#worker-chat-form').onsubmit=async event=>{
       event.preventDefault();const text=$('#worker-chat-input').value;
       if(!text.trim())return;
-      const button=event.target.querySelector('button');button.disabled=true;
+      const button=event.target.querySelector('button[type="submit"]');button.disabled=true;
       try{await api('workerChat',root,id,text);drafts.delete(key);await loadTeam();}
       catch(e){error(e);}finally{if(button.isConnected)button.disabled=false;}
     };
@@ -206,10 +207,10 @@
     formModal('Подтверждение исполнителя', '<p>'+esc(consent.message)+'</p>'+fields.map((f,i)=>'<label for="worker-consent-'+i+'">'+esc(f.title)+'</label>'+(
       f.type==='boolean'||f.enum ? '<select id="worker-consent-'+i+'" name="'+i+'" '+(f.required?'required':'')+'><option value="">Выбрать…</option>'+(f.type==='boolean'?['false','true']:f.enum.map(String)).map(v=>'<option value="'+esc(v)+'">'+esc(f.type==='boolean'?(v==='true'?'Да':'Нет'):v)+'</option>').join('')+'</select>' :
       '<input id="worker-consent-'+i+'" name="'+i+'" type="'+(f.type==='string'?'text':'number')+'" '+(f.required?'required':'')+'>'
-    )).join(''),async form=>{
+    )).join('')+(consent.sessionAllowed?'<label for="consent-session"><input id="consent-session" name="consent-session" type="checkbox" value="session"> Запомнить разрешение для текущей сессии</label><p class="small muted">Постоянное разрешение не сохраняется.</p>':''),async form=>{
       const content={};
       fields.forEach((f,i)=>{const value=form.get(String(i));if(value!=='')content[f.key]=f.type==='boolean'?value==='true':f.type==='string'?value:Number(value);});
-      await api('workerConsent',root,id,consent.token,'accept',content);await loadTeam();
+      await api('workerConsent',root,id,consent.token,'accept',content,form.get('consent-session')==='session'?{persist:'session'}:undefined);await loadTeam();
     });
     const actions=$('#modal .dialog-actions');
     actions.querySelector('[type=submit]').textContent=consent.mode==='url'?'Действие завершено':'Подтвердить';

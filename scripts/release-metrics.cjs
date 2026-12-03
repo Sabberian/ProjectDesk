@@ -1,0 +1,4 @@
+const fs=require('node:fs'),path=require('node:path'),{createHash}=require('node:crypto'),{summarize}=require('../lib/release-metrics.cjs');
+function run(input,output){if(!input||!output)throw Error('Usage: node scripts/release-metrics.cjs input.json output.json');const stat=fs.statSync(input);if(stat.size>8*1024*1024)throw Error('Input exceeds 8 MiB');const bytes=fs.readFileSync(input);if(bytes.length>8*1024*1024)throw Error('Input exceeds 8 MiB');const result={...summarize(JSON.parse(bytes)),inputFileSha256:createHash('sha256').update(bytes).digest('hex')};fs.writeFileSync(output,JSON.stringify(result,null,2)+'\n',{flag:'wx'});return path.resolve(output);}
+if(require.main===module)try{console.log(run(process.argv[2],process.argv[3]));}catch(e){console.error(e.message);process.exitCode=1;}
+module.exports={run};

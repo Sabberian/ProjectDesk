@@ -15,17 +15,19 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
   switch(message.method){
     case 'initialize':respond({});break;
     case 'model/list':respond({data:[{model:'test-ui',displayName:'Codex · тест',isDefault:true,defaultReasoningEffort:'medium',supportedReasoningEfforts:[{reasoningEffort:'medium'}],serviceTiers:[]}],nextCursor:null});break;
-    case 'config/read':respond({config:{mcp_servers:{}}});break;
+    case 'config/read':respond({config:{mcp_servers:{},...(process.env.DESK_TEAM_DOCUMENTARY==='1'?{features:require('../../lib/task-authority.cjs').features()}:{})}});break;
     case 'account/read':respond({account:{type:'chatgpt',planType:'pro'}});break;
     case 'account/rateLimits/read':respond({rateLimits:{primary:{usedPercent:20,windowDurationMins:300}}});break;
     case 'thread/start':case 'thread/resume':
       thread=p.threadId||randomUUID();
       taskId=p.developerInstructions.match(/Твоя задача: ([a-f0-9-]{36})/)?.[1];
       bridgeEnv=p.config.mcp_servers.project_desk.env;
+      if(process.env.DESK_TEAM_DOCUMENTARY==='1')fs.appendFileSync(process.env.DESK_TEAM_LOG,JSON.stringify({taskId,scope:{role:bridgeEnv.PROJECT_DESK_ROLE,sandbox:p.sandbox,servers:Object.keys(p.config.mcp_servers).filter(key=>p.config.mcp_servers[key].enabled!==false),features:p.config.features}})+'\n');
       respond({thread:{id:thread}});break;
     case 'turn/start':
       turn=randomUUID();lastAction=null;respond({turn:{id:turn}});
-      fs.appendFileSync(process.env.DESK_TEAM_LOG,JSON.stringify({taskId,thread,input:p.input?.[0]?.text})+'\n');
+      const attachmentReads=[];for(const match of (p.input?.[0]?.text||'').matchAll(/\{"relative":"files\/attachments\/[^}]+\}/g)){try{const item=JSON.parse(match[0]);if(item.path.endsWith('.txt')&&fs.statSync(item.path).size<2000)attachmentReads.push({path:item.path,text:fs.readFileSync(item.path,'utf8')});}catch{}}
+      fs.appendFileSync(process.env.DESK_TEAM_LOG,JSON.stringify({pid:process.pid,taskId,thread,input:p.input?.[0]?.text,images:p.input?.filter(i=>i.type==='localImage'),attachmentReads})+'\n');
       notify('turn/started',{threadId:thread,turn:{id:turn}});
       notify('item/started',{threadId:thread,item:{type:'mcpToolCall',server:'project_desk',tool:taskId?'task_read':'team_state'}});
       if(!taskId)setTimeout(()=>{if(turn){notify('turn/completed',{threadId:thread,turn:{id:turn,status:'completed'}});turn=null;}},100);
@@ -47,7 +49,14 @@ setInterval(async()=>{
       const delta=(action==='long-answer'?'Ответ исполнителя.':'Продолжение ответа.')+'\n\n'+'Потоковый абзац.\n\n'.repeat(35);
       notify('item/agentMessage/delta',{threadId:thread,itemId:'worker-stream',delta});
     }
-    if(action==='complete'){
+    if(action==='doc-probe'){
+      const root=bridgeEnv.PROJECT_DESK_SESSION.split('::worker:')[0],invoke=async payload=>(await (await fetch(bridgeEnv.PROJECT_DESK_BRIDGE,{method:'POST',headers:{Authorization:'Bearer '+bridgeEnv.PROJECT_DESK_BRIDGE_TOKEN,'Content-Type':'application/json'},body:JSON.stringify({root,session:bridgeEnv.PROJECT_DESK_SESSION,...payload})})).json());
+      const denied=[];for(const payload of [{action:'run',recipeId:'forbidden'},{action:'unityOpen',path:'files/product'},{action:'specWrite',args:{}},{action:'agentMutation',tool:'artifact_write',args:{path:'files/product.js',content:'forbidden'}},{action:'agentMutation',tool:'document_write',args:{path:'notes/tasks/'+taskId+'/../escaped.md',text:'forbidden'}}]){const result=await invoke(payload);denied.push(!result.ok);}
+      const written=await invoke({action:'agentMutation',tool:'document_write',args:{path:'notes/tasks/'+taskId+'/report.md',text:'Documentary result; runtime NOT_RUN'}});
+      fs.appendFileSync(process.env.DESK_TEAM_LOG,JSON.stringify({taskId,documentaryProbe:{denied,written:written.ok,error:written.error}})+'\n');
+      if(!written.ok||denied.some(value=>!value))throw Error('Documentary scope was not enforced');
+    }
+    if(action==='complete'||action==='doc-probe'){
       const root=bridgeEnv.PROJECT_DESK_SESSION.split('::worker:')[0],store=new Store(root),task=store.task(taskId);
       const response=await fetch(bridgeEnv.PROJECT_DESK_BRIDGE,{method:'POST',headers:{Authorization:'Bearer '+bridgeEnv.PROJECT_DESK_BRIDGE_TOKEN,'Content-Type':'application/json'},body:JSON.stringify({root,session:bridgeEnv.PROJECT_DESK_SESSION,action:'agentMutation',tool:'task_save',args:{id:taskId,revision:task.revision,status:'done'}})});
       const result=await response.json();if(!result.ok)throw Error(result.error);

@@ -1,0 +1,9 @@
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const {Store,atomic}=require('../lib/store.cjs'),{snapshot}=require('../lib/backups.cjs'),{estimate}=require('../lib/update-budget.cjs');
+test('update budget includes all projects and profile, then discounts verified source hashes with available hard links',t=>{
+ const base=path.resolve(__dirname,'../.work'),root=fs.mkdtempSync(path.join(base,'update-budget-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));const home=path.join(root,'profile'),backupRoot=path.join(root,'backups'),a=new Store(path.join(root,'a')),b=new Store(path.join(root,'b'));a.create('A');b.create('B');a.writeArtifact('files/data.txt','A'.repeat(10000));b.writeArtifact('files/data.txt','B'.repeat(10000));const projects=[a.project(),b.project()];atomic(path.join(home,'settings.json'),{projects});const args={projects,home,backupRoot,profileDestination:path.join(backupRoot,'profiles')};
+ const initial=estimate(args);assert.equal(initial.projects.length,2);assert.ok(initial.projects.every(p=>p.bytes>=10000));assert.ok(initial.profileBytes>0);
+ const combined=estimate({...args,nativeAllocations:[{label:'native-payload',path:home,bytes:4096}]});assert.equal(combined.volumes[0].required-initial.volumes[0].required,4096);assert.ok(combined.volumes[0].allocations.includes('native-payload'));
+ snapshot(a.root,backupRoot,'fixture',()=>{},{full:true});snapshot(b.root,backupRoot,'fixture',()=>{},{full:true});const reused=estimate(args);assert.ok(reused.projects.every(p=>p.reusedBytes>=10000));assert.ok(reused.volumes[0].required<initial.volumes[0].required);
+ fs.writeFileSync(a.resolve('files/data.txt'),'changed');const changed=estimate(args);assert.ok(changed.projects[0].bytes>=7);assert.equal(fs.readFileSync(a.resolve('files/data.txt'),'utf8'),'changed');assert.equal(fs.readdirSync(backupRoot).some(n=>n.startsWith('.link-probe-')),false);
+});

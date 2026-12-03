@@ -31,10 +31,24 @@ function SaveJob([string]$State,[string]$Message='') {
   $job = $current
   $job.state = $State
   $job.updatedAt = [DateTime]::UtcNow.ToString('o')
+  $job | Add-Member -NotePropertyName completedAt -NotePropertyValue ([DateTime]::UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'")) -Force
   $job.error = $Message
   $temporaryPath = $planPath + '.helper.tmp'
   [IO.File]::WriteAllText($temporaryPath,($job | ConvertTo-Json -Depth 40),(New-Object Text.UTF8Encoding($false)))
   Move-Item -LiteralPath $temporaryPath -Destination $planPath -Force
+}
+function RecordTime([string]$Name) {
+  if ($Name -notin @('installerStartedAt','installerFinishedAt')) { throw 'Invalid measurement' }
+  $current = Get-Content -LiteralPath $planPath -Encoding UTF8 -Raw | ConvertFrom-Json
+  if ($current.state -ne 'installing' -or $current.launchNonce -ne $job.launchNonce) { throw 'Update ownership changed' }
+  $attempts = @($current.applyAttempts)
+  if (!$attempts.Count -or !$attempts[-1]) { return }
+  try {
+    $attempts[-1] | Add-Member -NotePropertyName $Name -NotePropertyValue ([DateTime]::UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'")) -Force
+    $temporaryPath = $planPath + '.metrics.tmp'
+    [IO.File]::WriteAllText($temporaryPath,($current | ConvertTo-Json -Depth 40),(New-Object Text.UTF8Encoding($false)))
+    Move-Item -LiteralPath $temporaryPath -Destination $planPath -Force
+  } catch { Write-Warning ('Timing could not be saved: ' + $_.Exception.Message) }
 }
 function ServiceVersion {
   $pipe = $null
@@ -68,7 +82,7 @@ function ReplaceProfile {
   New-Item -ItemType Directory -Path $preserveRoot -Force | Out-Null
   $swaps = New-Object 'Collections.Generic.List[object]'
   try {
-    foreach ($component in @('settings.json','settings.json.previous','global','coordinator','codex-archive','diagnostics.json')) {
+    foreach ($component in @('settings.json','settings.json.previous','global','coordinator','codex-archive','runner-receipts','diagnostics.json')) {
       $currentPath = FullPath (Join-Path $dataRoot $component)
       $nextPath = FullPath (Join-Path $replacementRoot $component)
       $oldPath = FullPath (Join-Path $preserveRoot $component)
@@ -125,15 +139,21 @@ try {
     Start-Sleep -Milliseconds 300
   } while ($true)
   Write-Output 'Starting verified installer'
+  RecordTime 'installerStartedAt'
   $installerProcess = Start-Process -FilePath $installerPath -ArgumentList '/S /currentuser' -WindowStyle Hidden -PassThru
   if (!$installerProcess.WaitForExit(300000)) { throw 'Installer is still running; inspect it before retrying' }
   $installerProcess.Refresh()
+  RecordTime 'installerFinishedAt'
   if ($installerProcess.ExitCode -ne 0) { throw ('Installer exit: ' + $installerProcess.ExitCode) }
   ReplaceProfile
   $env:PROJECT_DESK_USER_DATA = $dataRoot
   Remove-Item Env:ELECTRON_RUN_AS_NODE,Env:NODE_OPTIONS,Env:PROJECT_DESK_TEST_IN_PROCESS,Env:PROJECT_DESK_TEST_MODE,Env:PROJECT_DESK_TEST_FIXTURE -ErrorAction SilentlyContinue
   Write-Output 'Installer finished; starting Project Desk'
-  Start-Process -FilePath $job.appExe -WorkingDirectory ([IO.Path]::GetDirectoryName($job.appExe)) -WindowStyle Normal | Out-Null
+  if ($job.restartMode -eq 'service') {
+    Start-Process -FilePath $job.appExe -ArgumentList '--service' -WorkingDirectory ([IO.Path]::GetDirectoryName($job.appExe)) -WindowStyle Hidden | Out-Null
+  } else {
+    Start-Process -FilePath $job.appExe -WorkingDirectory ([IO.Path]::GetDirectoryName($job.appExe)) -WindowStyle Normal | Out-Null
+  }
   $deadline = [DateTime]::UtcNow.AddSeconds(120)
   do {
     if ((ServiceVersion) -eq $job.toVersion) { SaveJob 'installed'; exit 0 }

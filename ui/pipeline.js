@@ -1,19 +1,22 @@
 /* One supervisor chat, multiple work directions, and a durable human decision inbox. */
 (() => {
   const baseRender = render, baseContent = content;
-  const cache = new Map(), rendered = new Map(), loading = new Set(), drafts = new Map(), sending = new Set();
-  const workStates = { active:'В работе', waiting_user:'Нужно решение', paused:'На паузе', done:'Готово' };
+  const cache = new ViewCache(3), rendered = new ViewCache(3), loading = new Set(), drafts = new Map(), sending = new Set();
+  const observations = new Map();
+  const workStates = { active:'В работе', waiting_user:'Нужно решение', paused:'На паузе', superseded:'Заменено', done:'Готово' };
   const phases = { specify:'Спецификация',plan:'План',tasks:'Декомпозиция',implement:'Реализация',review:'Проверка',done:'Готово' };
   let previousRoot = null;
   const inlineState=new Map(),seenDecisions=new Map();
 
   async function load() {
     const root = state.project?.root;
-    if (!root || loading.has(root)) return;
+    if (!root || document.hidden || loading.has(root)) return;
     loading.add(root);
     try {
       const value = await api('pipelineState', root);
       cache.set(root, value);
+      const validObservations=new Set(value.decisions.filter(d=>d.answerDelivery?.status==='unknown').map(d=>root+':'+d.id));
+      for(const key of observations.keys())if(key.startsWith(root+':')&&!validObservations.has(key))observations.delete(key);
       const signature = JSON.stringify(value);
       if (state.project?.root === root && rendered.get(root) !== signature && !$('#modal').open) {
         requestLiveRender();
@@ -28,6 +31,7 @@
     const key=root+':'+decision.id;
     const source=(decision.projectName?decision.projectName+' · ':'')+(decision.workerId?'Исполнитель':'Супервизор');
     if(decision.kind==='sourceError')return '<article class="human-decision"><h3>'+esc(decision.projectName)+'</h3><p class="error-text">Не удалось прочитать запросы: '+esc(decision.error)+'</p></article>';
+    if(decision.answerDelivery?.status==='unknown')return '<article class="human-decision"><div class="decision-meta">'+esc(source)+'</div><h3>Ответ сохранён; доставка требует сверки</h3><p>'+esc(decision.questions.map(q=>q.question).join(' · '))+'</p><p class="small muted">Проверь сохранённый результат в чате и журнале действий. Ответ или разрешение повторно не отправляются. Ручная сверка не является результатом теста или независимого ревью.</p><textarea id="answer-observation-'+esc(encodeURIComponent(key))+'" data-answer-observation="'+esc(decision.id)+'" aria-label="Результат ручной сверки" maxlength="2000" placeholder="Что проверено в чате или журнале и что произошло">'+esc(observations.get(key)||'')+'</textarea><button type="button" class="secondary" data-resolve-answer="'+esc(decision.id)+'">Сохранить результат ручной сверки</button></article>';
     if(decision.kind==='permission'){
       return '<article class="human-decision permission-decision" data-decision="'+esc(decision.id)+'"><div class="decision-meta">'+esc(source)+(work?' · '+esc(work.title):'')+'</div><h3>Подтверждение действия</h3><p>'+esc(decision.consent?.message||decision.questions[0].question)+'</p><button type="button" class="primary" data-permission="'+esc(decision.id)+'">Посмотреть запрос</button></article>';
     }
@@ -36,6 +40,7 @@
       decision.questions.map((question,index)=>'<label for="decision-'+esc(decision.id)+'-'+index+'">'+esc(question.question)+'</label><div class="decision-options">'+(question.options||[]).map((option,choice)=>
         '<button type="button" class="'+(decision.kind==='plan'&&choice===0?'primary':'secondary')+'" data-decision-choice="'+index+':'+choice+'">'+esc(option.label)+(option.description?'<small>'+esc(option.description)+'</small>':'')+'</button>').join('')+'</div><input id="decision-'+esc(decision.id)+'-'+index+'" data-answer-index="'+index+'" placeholder="'+(decision.kind==='plan'?'Уточнение к плану или свой ответ':'Свой ответ')+'" aria-label="Свой ответ" value="'+esc(values[question.id]||'')+'" required>').join('')+
       (decision.context?'<details class="decision-context" data-ui-detail="decision-'+esc(decision.id)+'"><summary>Контекст запроса</summary><p>'+esc(decision.context)+'</p></details>':'')+
+      (decision.binding?'<p class="small muted">Область: '+esc(decision.binding.scope.description)+'. Делегирование не разрешает сборку, установку и внешние действия.</p><button class="secondary" type="button" data-delegate>Выбрать техническое решение самостоятельно</button>':'')+
       '<button class="secondary" type="submit">Отправить ответ</button></fieldset></form>';
   }
 
@@ -48,10 +53,15 @@
   content=function(){
     if(state.page==='requests'){
       const data=cache.get(state.project?.root);
-      return heading('Запросы ко мне','Ответы автоматически возвращаются в конвейер.')+(data?inboxHTML(data.decisions,true):'<p role="status">Читаем запросы…</p>');
+      return heading('Запросы ко мне','Ответы автоматически возвращаются в конвейер.')+(data?inboxHTML(data.decisions,true)+delegationsHTML(data.delegations||[]):'<p role="status">Читаем запросы…</p>');
     }
     return baseContent();
   };
+
+  function delegationsHTML(items){
+    const active=items.filter(item=>!item.revokedAt);if(!active.length)return '';
+    return '<section aria-label="Делегированные технические решения"><h2>Делегированные решения</h2>'+active.map(item=>'<article class="human-decision"><p>'+esc(item.scope.description)+'</p><p class="small muted">'+(item.current?'Действует в прежней области':'Область изменилась; нужен новый запрос')+' · исходное решение '+esc(item.sourceDecisionId)+'</p><button type="button" class="secondary" data-revoke-delegation="'+esc(item.id)+'">Отозвать делегирование</button></article>').join('')+'</section>';
+  }
 
   async function sendDecision(root,decision,values,action) {
     const key=root+':'+decision.id;
@@ -67,9 +77,13 @@
   }
 
   function bindDecisions(root,data) {
+    document.querySelectorAll('[data-answer-observation]').forEach(input=>input.oninput=()=>observations.set(root+':'+input.dataset.answerObservation,input.value.slice(0,2000)));
+    document.querySelectorAll('[data-resolve-answer]').forEach(button=>button.onclick=async()=>{try{const decision=data.decisions.find(item=>item.id===button.dataset.resolveAnswer),input=button.closest('article').querySelector('[data-answer-observation]');await api('decisionDeliveryResolve',decision.sourceRoot||root,decision.originalId||decision.id,input.value);observations.delete(root+':'+decision.id);await load();render();}catch(e){error(e);}});
+    document.querySelectorAll('[data-revoke-delegation]').forEach(button=>button.onclick=async()=>{try{await api('decisionRevoke',root,button.dataset.revokeDelegation);await load();render();}catch(e){error(e);}});
     document.querySelectorAll('form[data-decision]').forEach(form=>{
       const decision=data.decisions.find(item=>item.id===form.dataset.decision);if(!decision)return;
       const key=root+':'+decision.id,values=drafts.get(key)||Object.create(null);
+      form.querySelector('[data-delegate]')?.addEventListener('click',()=>sendDecision(root,decision,Object.fromEntries(decision.questions.map(q=>[q.id,'Выбери техническое решение самостоятельно в указанной области.'])),'delegate'));
       form.querySelectorAll('input[data-answer-index]').forEach(input=>{
         input.oninput=()=>{values[decision.questions[Number(input.dataset.answerIndex)].id]=input.value;drafts.set(key,values);};
       });
@@ -99,10 +113,10 @@
         field.type==='boolean'||field.enum?'<select id="permission-'+index+'" name="'+index+'" '+(field.required?'required':'')+'><option value="">Выбрать…</option>'+
           (field.type==='boolean'?['false','true']:field.enum.map(String)).map(value=>'<option value="'+esc(value)+'">'+esc(field.type==='boolean'?(value==='true'?'Да':'Нет'):value)+'</option>').join('')+'</select>':
           '<input id="permission-'+index+'" name="'+index+'" type="'+(field.type==='string'?'text':'number')+'" '+(field.required?'required':'')+'>'
-      )).join(''),async form=>{
+      )).join('')+(view.sessionAllowed?'<label for="consent-session"><input id="consent-session" name="consent-session" type="checkbox" value="session"> Запомнить разрешение для текущей сессии</label><p class="small muted">Постоянное разрешение не сохраняется.</p>':''),async form=>{
         const content={};
         fields.forEach((field,index)=>{const value=form.get(String(index));if(value!=='')content[field.key]=field.type==='boolean'?value==='true':field.type==='string'?value:Number(value);});
-        await api('decisionAnswer',root,decision.id,{action:'accept',content});await load();
+        await api('decisionAnswer',root,decision.id,{action:'accept',content,options:form.get('consent-session')==='session'?{persist:'session'}:undefined});await load();
       });
     const actions=$('#modal .dialog-actions');
     actions.querySelector('[type=submit]').textContent=view.mode==='url'?'Действие завершено':'Подтвердить';
@@ -120,8 +134,11 @@
     modal('<div class="dialog-top"><h2>'+esc(work.title)+'</h2><button id="close-work" aria-label="Закрыть">×</button></div><p>'+esc(work.goal)+'</p><p class="small muted">'+esc(workStates[work.status])+' · '+esc(phases[work.phase])+'</p><div class="work-documents">'+
       (work.kind==='code'?['spec.md','plan.md','tasks.md','report.md','review.md','handoff.md'].map(file=>'<button class="secondary" data-spec-file="'+file+'">'+esc(file)+'</button>').join(''):'')+
       '</div><div id="work-document" class="chat-markdown"></div><h3>Задачи · '+tasks.length+'</h3>'+tasks.map(task=>'<p>'+esc(task.title)+' · '+esc(statuses[task.status])+'</p>').join('')+
+      (work.status==='paused'?'<details><summary>Пометить как заменённое</summary><label>Чем заменено направление<textarea id="replacement-summary" maxlength="12000"></textarea></label><button class="secondary" id="replace-work">Перенести в историю</button></details>':'')+
       (work.summary?'<h3>Результат</h3><p>'+esc(work.summary)+'</p>':''),dialog=>{
         dialog.querySelector('#close-work').onclick=closeModal;
+        const replace=dialog.querySelector('#replace-work');
+        if(replace)replace.onclick=async()=>{replace.disabled=true;try{await api('workSupersede',root,work.id,dialog.querySelector('#replacement-summary').value);closeModal();await load();render();}catch(e){error(e);}finally{replace.disabled=false;}};
         dialog.querySelectorAll('[data-spec-file]').forEach(button=>button.onclick=async()=>{
           try{const file=await api('specRead',root,work.id,button.dataset.specFile);dialog.querySelector('#work-document').innerHTML=file.text?chatMarkdownHTML(file.text):'<p class="muted">Документ ещё не подготовлен.</p>';}catch(e){error(e);}
         });
@@ -155,11 +172,11 @@
       const tabs=$('.orchestration-tabs');
       if(tabs&&data.works.length){
         const strip=document.createElement('div');strip.className='work-strip';strip.setAttribute('aria-label','Направления в общем чате');
-        strip.innerHTML=data.works.filter(work=>work.status!=='done').map(work=>'<button type="button" class="work-chip" data-work="'+esc(work.id)+'" data-status="'+esc(work.status)+'"><strong>'+esc(work.title)+'</strong><span>'+esc(workStates[work.status])+' · '+esc(phases[work.phase])+'</span></button>').join('');
-        const completed=data.works.filter(work=>work.status==='done');
+        strip.innerHTML=data.works.filter(work=>!['done','superseded'].includes(work.status)).map(work=>'<button type="button" class="work-chip" data-work="'+esc(work.id)+'" data-status="'+esc(work.status)+'"><strong>'+esc(work.title)+'</strong><span>'+esc(workStates[work.status])+' · '+esc(phases[work.phase])+'</span></button>').join('');
+        const completed=data.works.filter(work=>['done','superseded'].includes(work.status));
         if(completed.length){
           const history=document.createElement('button');history.type='button';history.className='work-history-button secondary';history.textContent='Завершённые · '+completed.length;
-          history.onclick=()=>modal('<div class="dialog-top"><h2>Завершённые направления</h2><button id="close-works" aria-label="Закрыть">×</button></div>'+completed.map(work=>'<button type="button" class="work-history-entry secondary" data-history-work="'+esc(work.id)+'">'+esc(work.title)+'</button>').join(''),dialog=>{
+          history.onclick=()=>modal('<div class="dialog-top"><h2>Завершённые направления</h2><button id="close-works" aria-label="Закрыть">×</button></div>'+completed.map(work=>'<button type="button" class="work-history-entry secondary" data-history-work="'+esc(work.id)+'">'+esc(work.title)+' · '+esc(workStates[work.status])+'</button>').join(''),dialog=>{
             dialog.querySelector('#close-works').onclick=closeModal;
             dialog.querySelectorAll('[data-history-work]').forEach(button=>button.onclick=()=>{closeModal();workDialog(root,completed.find(work=>work.id===button.dataset.historyWork));});
           });
@@ -193,7 +210,7 @@
   setInterval(load,1500);
 })();
 (() => {
-  const baseRender=render, histories=new Map(), loading=new Set();
+  const baseRender=render, histories=new ViewCache(2), loading=new Set();
   let lastWorker=null;
   function key(root,id){return root+':'+id;}
   function renderOlder(entries) {
@@ -212,7 +229,7 @@
     }
     const controls=document.createElement('div');controls.className='worker-history-controls';
     controls.innerHTML='<button class="secondary" type="button" id="worker-older" '+(loading.has(lastWorker)||history?.end?'disabled':'')+'>Раньше</button>'+
-      (history?.entries.length?'<span class="small muted">Открыта история</span><button class="secondary" type="button" id="worker-latest">К последним</button>':'<span class="small muted">История исполнителя</span>');
+      (history?.entries.length?'<span class="small muted">Окно истории · до 160 сообщений</span><button class="secondary" type="button" id="worker-latest">К последним</button>':'<span class="small muted">История исполнителя</span>');
     $('.worker-heading').after(controls);
     controls.querySelector('#worker-older').onclick=async()=>{
       const context=key(root,id);
@@ -224,7 +241,7 @@
       try{
         const page=await api('workerHistory',root,id,{beforeId:oldest,limit:80});
         const previous=histories.get(context)?.entries||[],known=new Set(previous.map(message=>message.id));
-        histories.set(context,{entries:[...page.entries.filter(message=>!known.has(message.id)),...previous],end:!page.nextBeforeId});
+        histories.set(context,{entries:[...page.entries.filter(message=>!known.has(message.id)),...previous].slice(0,160),end:!page.nextBeforeId});
       }catch(e){error(e);}
       finally{loading.delete(context);if(state.project?.root===root)render();}
     };

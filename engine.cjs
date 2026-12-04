@@ -91,6 +91,22 @@ function saveTool(root,kind,raw){
   atomic(store(root).resolve('.tools/config.json'),config);settings.toolTrust??={};settings.toolTrust[root]??={};settings.toolTrust[root][`${kind}:${item.id}`]=fingerprint(item);saveSettings();return toolsState(root);
 }
 function reviewExecutionStore(root,workId){const goal=workspaces.goal(root,workId);return goal&&!goal.archivedAt?require('./lib/workspaces.cjs').mapStore(store(root),{path:goal.path,paths:['.']}):store(root);}
+function reviewReceiptStore(root,workId,receipt,recipe){
+ const host=store(root),goal=workspaces.goal(root,workId);
+ const job=require('./lib/store.cjs').json(host.resolve('.builds/jobs/'+receipt.jobId+'.json'));
+ if(job?.workId&&job.workId!==workId)throw Error('Проверка относится к другому направлению');
+ if(!goal||goal.archivedAt)return host;
+ if(job?.workId===null){
+  if(goal.paths.some(p=>require('./lib/task-plan.cjs').pathsOverlap(p,recipe.source)))throw Error('Для изменяемых исходников требуется проверка в рабочей копии направления');
+  const scope=new Set(reviews.scope(root,reviews.plan(root,workId)));
+  const includes=file=>{while(!scope.has(file)){const end=file.lastIndexOf('/');if(end<0)return scope.has('.');file=file.slice(0,end);}return true;};
+  const sources=receipt.inputClosure?.source;
+  if(!sources?.length||!sources.every(row=>includes(recipe.source+'/'+row.path)))throw Error('Исходные файлы проверки должны входить в область ревью');
+  return host;
+ }
+ return reviewExecutionStore(root,workId);
+}
+
 function startBuild(root,recipeId,agent=false,workerId=null){if(codebases?.blocked(root))throw Error('Дождитесь операции с общей кодовой базой');backups?.assertWritable(root);const recipe=toolsConfig(root).recipes.find(r=>r.id===recipeId);if(!recipe||!trusted(root,'recipe',recipe))throw Error('Рецепт не активирован на этом компьютере');if(agent&&!recipe.agentAllowed)throw Error('Для этого рецепта не разрешён запуск агентом');const info=workerId?workspaces.info(root,orchestration.job(root,workerId)):null;const selected=info?require('./lib/workspaces.cjs').mapStore(store(root),{path:info.path,paths:['.']}):store(root);const result=builds.start(selected,recipe,{workId:workerId?orchestration.job(root,workerId).workId:null});builds.active.get(selected.root).ownerSession=workerId?sessionKey(root,workerId):root;return result;}
 async function startBridge(){
   bridge=http.createServer(async(req,res)=>{try{if(req.method!=='POST'||req.url!=='/build'||req.headers.authorization!=='Bearer '+bridgeToken){res.writeHead(403);res.end();return;}const data=await require('./lib/bridge-body.cjs').readRequest(req),s=store(data.root);let result;if(documentaryWorker(data.session||s.root))require('./lib/task-authority.cjs').assertBridge(data.action);
@@ -341,8 +357,8 @@ app.whenReady().then(async()=>{
   });
   reviews=new (require('./lib/reviews.cjs').Reviews)({
     executionStore:reviewExecutionStore,
-    executionEvidence:(root,run,item)=>{const receipt=builds.receipts.read(item.receiptId),recipe=toolsConfig(root).recipes.find(r=>r.id===receipt.recipeId);if(!recipe||!trusted(root,'recipe',recipe))throw Error('Evidence recipe no longer trusted');const selected=reviewExecutionStore(root,run.workId);builds.verifyReceipt(selected,recipe,item.receiptId);const proof=require('./lib/runner-receipts.cjs'),artifacts=receipt.artifacts?proof.manifest(selected.resolve(receipt.artifacts.path)).map(a=>({...a,path:receipt.artifacts.path+'/'+a.path})):[];const plan=reviews.plan(root,run.workId);return require('./lib/release-evidence.cjs').fromRunner(receipt,{...plan,baseline:reviews.fingerprint(root,plan)},artifacts);},
-    verifyExecution:(root,run,item)=>{if(!item.receiptId)return false;const receipt=builds.receipts.read(item.receiptId),recipe=toolsConfig(root).recipes.find(r=>r.id===receipt.recipeId);if(!recipe||!trusted(root,'recipe',recipe))throw Error('Рецепт проверки больше не активен');const selected=reviewExecutionStore(root,run.workId);builds.verifyReceipt(selected,recipe,item.receiptId);return true;},
+    executionEvidence:(root,run,item)=>{const receipt=builds.receipts.read(item.receiptId),recipe=toolsConfig(root).recipes.find(r=>r.id===receipt.recipeId);if(!recipe||!trusted(root,'recipe',recipe))throw Error('Evidence recipe no longer trusted');const selected=reviewReceiptStore(root,run.workId,receipt,recipe);builds.verifyReceipt(selected,recipe,item.receiptId);const proof=require('./lib/runner-receipts.cjs'),artifacts=receipt.artifacts?proof.manifest(selected.resolve(receipt.artifacts.path)).map(a=>({...a,path:receipt.artifacts.path+'/'+a.path})):[];const plan=reviews.plan(root,run.workId);return require('./lib/release-evidence.cjs').fromRunner(receipt,{...plan,baseline:reviews.fingerprint(root,plan)},artifacts);},
+    verifyExecution:(root,run,item)=>{if(!item.receiptId)return false;const receipt=builds.receipts.read(item.receiptId),recipe=toolsConfig(root).recipes.find(r=>r.id===receipt.recipeId);if(!recipe||!trusted(root,'recipe',recipe))throw Error('Рецепт проверки больше не активен');const selected=reviewReceiptStore(root,run.workId,receipt,recipe);builds.verifyReceipt(selected,recipe,item.receiptId);return true;},
     store:(root,workId)=>workId?workspaces.goalStore(root,workId):store(root),work:(root,id)=>pipeline.work(root,id),specHash:(root,work)=>specKit.hash(store(root),work),assertApproved:(root,id)=>pipeline.assertApproved(root,id),
     reviewReason:(root,job)=>orchestration.reason(root,job),saveJobs:root=>orchestration.save(root),jobs:root=>orchestration.state(root).jobs,dispatch:(root,ids,metadata)=>orchestration.dispatch(root,ids,metadata),
     changed:root=>send('orchestration',{root}),enqueue:(root,event)=>pipeline.enqueue(root,event),

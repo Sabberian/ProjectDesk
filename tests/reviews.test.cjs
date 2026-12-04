@@ -51,6 +51,17 @@ test('actual engine evidence callbacks and review index share host build artifac
  vm.runInContext('callback='+section('    executionEvidence:','\n    verifyExecution:').trim().slice('executionEvidence:'.length).replace(/,$/,''),context);
  vm.runInContext('verify='+section('    verifyExecution:','\n    store:').trim().slice('verifyExecution:'.length).replace(/,$/,''),context);
  f.reviews.executionStore=context.reviewExecutionStore;f.reviews.executionEvidence=context.callback;f.reviews.verifyExecution=context.verify;
+ // Desktop builds carry explicit null ownership. Host evidence must cover the
+ // review inputs and must never stand in for staged changes to the same source.
+ const jobPath=f.s.resolve('.builds/jobs/'+jobId+'.json'),originalJob=JSON.parse(fs.readFileSync(jobPath));
+ atomic(jobPath,{...originalJob,workId:null});
+ assert.throws(()=>context.reviewReceiptStore(f.root,f.work.id,receipt,recipe),/рабочей копии/);
+ const independent={...recipe,source:'files/published'},savedPlan=f.reviews.plan(f.root,f.work.id);
+ assert.throws(()=>context.reviewReceiptStore(f.root,f.work.id,receipt,independent),/область ревью/);
+ savedPlan.paths.push(independent.source);
+ assert.equal(context.reviewReceiptStore(f.root,f.work.id,receipt,independent),f.s);
+ savedPlan.paths.pop();
+ atomic(jobPath,originalJob);
  const integration=f.reviews.state(f.root).runs.find(r=>r.role==='integration'),args=report(f,integration);args.evidence[0].receiptId=receipt.id;submit(f,integration,args);
  assert.equal(integration.evidence[0].bundleHash,undefined);assert.equal(integration.evidence[0].reuseCoverage,'unknown');assert.equal(f.reviews.executionCurrent(f.root,integration),true);
  const current=f.reviews.executionEvidence(f.root,integration,integration.evidence[0]);assert.equal(current.artifacts[0].path.startsWith(artifact+'/'),true);
@@ -208,4 +219,35 @@ test('additive directories migrate to a complete exact manifest',t=>{
  const file=f.s.resolve(source),entry={path:source,size:fs.statSync(file).size,sha256:digest(file)};
  const manifest=ref('files/exact.json',{schema:1,workId:f.work.id,entries:[entry]});
  assert.deepEqual(plan(f,['requirements'],{paths:undefined,scopeManifest:manifest}).paths,[source]);
+});
+
+test('legacy directory descendants remain eligible for a narrowly authorized review fix',t=>{
+ const f=setup(t);atomic(f.s.resolve('files/src/a'),'a');atomic(f.s.resolve('files/extra'),'b');
+ atomic(f.s.resolve('files/legacy.json'),['files/extra']);
+ const task=f.s.list('tasks')[0];f.s.saveTask({id:task.id,revision:task.revision,execution:{writePaths:['files/src']}},'agent');
+ plan(f,['code','requirements'],{paths:['files/src'],scopeManifest:{path:'files/legacy.json',sha256:require('../lib/backups.cjs').digest(f.s.resolve('files/legacy.json'))}});
+ f.reviews.launch(f.root,f.work.id);
+ for(const run of f.reviews.state(f.root).runs)submit(f,run,report(f,run,run.role==='code'?'changes':'pass',run.role==='code'?[finding]:[]));
+ const id=f.reviews.state(f.root).findings[0].id;
+ assert.throws(()=>f.reviews.fix(f.root,f.work.id,[id],['files/extra']),/вне области/);
+ const fix=f.reviews.fix(f.root,f.work.id,[id],['files/src/a']);
+ assert.deepEqual(fix.execution.writePaths,['files/src/a']);
+});
+test('persisted wait survives scheduler restart and one authorized resume',t=>{
+ const f=setup(t),{Pipeline}=require('../lib/pipeline.cjs'),wait=require('../lib/review-wait.cjs');
+ const open=()=>new Pipeline({store:()=>f.s,changed:()=>{}});
+ const first=open();first.state(f.root).works.push(f.work);first.resume(f.root);
+ plan(f,['requirements']);f.reviews.launch(f.root,f.work.id);
+ for(const run of f.reviews.state(f.root).runs)submit(f,run,report(f,run,'blocked'));
+ const initial=f.jobs.length,relative='files/restart.json',bytes=JSON.stringify(['files/app.js']);
+ const ref={path:relative,sha256:require('node:crypto').createHash('sha256').update(bytes).digest('hex')};
+ wait.register(first,f.reviews,f.root,f.work.id,ref);
+ const next=open();assert.equal(next.state(f.root).suspended,true);
+ assert.equal(next.work(f.root,f.work.id).scopeWait.sha256,ref.sha256);
+ fs.writeFileSync(f.s.resolve(relative),bytes);wait.reconcile(next,f.reviews,f.root);
+ assert.equal(f.jobs.length,initial);
+ next.resume(f.root);wait.reconcile(next,f.reviews,f.root);
+ assert.equal(f.jobs.length,initial*2);assert.equal(next.work(f.root,f.work.id).scopeWait,undefined);
+ const after=open();after.resume(f.root);wait.reconcile(after,f.reviews,f.root);
+ assert.equal(f.jobs.length,initial*2);assert.equal(after.state(f.root).decisions.length,0);
 });

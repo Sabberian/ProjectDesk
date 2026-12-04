@@ -119,6 +119,10 @@ test('blocked review sleeps through repeated turns and resumes once after verifi
  for(const run of f.reviews.state(f.root).runs)submit(f,run,report(f,run,'blocked'));
  const initial=f.jobs.length,file='files/delivered.json',bytes=JSON.stringify(['files/app.js']);
  const ref={path:file,sha256:require('node:crypto').createHash('sha256').update(bytes).digest('hex')};
+ const decisions=pipeline.state(f.root).decisions;
+ decisions.push({id:'global',status:'open'});
+ assert.throws(()=>wait.register(pipeline,f.reviews,f.root,f.work.id,ref),/решение проекта/);
+ assert.equal(f.work.scopeWait,undefined);decisions.pop();
  wait.register(pipeline,f.reviews,f.root,f.work.id,ref);
  for(let i=0;i<8;i++){wait.reconcile(pipeline,f.reviews,f.root);pipeline.afterSupervisor(f.root,f.jobs);}
  assert.equal(pipeline.state(f.root).decisions.length,0);assert.equal(f.jobs.length,initial);
@@ -181,4 +185,27 @@ test('manifest-only schema pins the work and verifies exact byte sizes and hashe
  assert.deepEqual(verified.paths,[name]);
  fs.writeFileSync(src,'modified');
  assert.throws(()=>f.reviews.fingerprint(f.root,verified),/отличается/);
+});
+
+test('mapped staging and host files cannot share a case alias',t=>{
+ const f=setup(t),{scopeVisitor,scopedManifest}=require('../lib/native-admission.cjs');
+ const first=f.s.resolve('files/staged'),second=f.s.resolve('files/host');
+ fs.writeFileSync(first,'stage');fs.writeFileSync(second,'host');
+ const store={resolve:p=>p==='files/Pkg/a'?first:second};
+ const visit=scopeVisitor();assert.equal(visit('files/Pkg/a',first),true);
+ assert.equal(visit('files/pkg/a',first),false);
+ assert.throws(()=>visit('files/pkg/a',second),/Неоднозначный/);
+ assert.throws(()=>scopedManifest(store,['files/Pkg/a','files/pkg/a']),/Неоднозначный/);
+});
+test('additive directories migrate to a complete exact manifest',t=>{
+ const f=setup(t),source='files/pkg/a',dir='files/pkg';
+ atomic(f.s.resolve(source),'entry');
+ const digest=require('../lib/backups.cjs').digest;
+ function ref(name,body){atomic(f.s.resolve(name),body);return {path:name,sha256:digest(f.s.resolve(name))};}
+ plan(f,['requirements'],{paths:[dir],scopeManifest:ref('files/legacy.json',[source])});
+ f.reviews.launch(f.root,f.work.id);
+ for(const run of f.reviews.state(f.root).runs)submit(f,run,report(f,run,'blocked'));
+ const file=f.s.resolve(source),entry={path:source,size:fs.statSync(file).size,sha256:digest(file)};
+ const manifest=ref('files/exact.json',{schema:1,workId:f.work.id,entries:[entry]});
+ assert.deepEqual(plan(f,['requirements'],{paths:undefined,scopeManifest:manifest}).paths,[source]);
 });

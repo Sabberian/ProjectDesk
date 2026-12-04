@@ -1,6 +1,6 @@
 {
   "name": "project-desk",
-  "version": "3.0.25",
+  "version": "3.0.26",
   "private": true,
   "description": "Windows desktop workspace for AI project orchestration with Codex",
   "main": "main.cjs",

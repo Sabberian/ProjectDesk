@@ -821,7 +821,7 @@ function reviewAction(s,data){
  if(data.op==='wait_scope')return waitForReviewScope(s.root,args.workId,args.scopeManifest);
  if(data.op==='plan')return reviews.configure(s.root,args);
  if(data.op==='start'||data.op==='recheck')return reviews.launch(s.root,args.workId);
- if(data.op==='fix')return reviews.fix(s.root,args.workId,args.findingIds);
+ if(data.op==='fix')return reviews.fix(s.root,args.workId,args.findingIds,args.writePaths);
  if(data.op==='accept'){const accepted=reviews.accept(s.root,args.workId,args.summary);if(accepted.accepted){const integrated=workspaces.integrate(s.root,args.workId);if(integrated.requiresDeletionApproval){pipeline.request(s.root,{id:'workspace-delete-'+args.workId+'-'+integrated.commit,workId:args.workId,question:'Принять удаление файлов из проверенного результата?',context:integrated.paths.join('\n'),options:[{label:'Разрешить удаление'},{label:'Оставить на паузе'}]});return {...accepted,waitingUser:true};}}return accepted;}
  throw Error('Неизвестная операция ревью');
 }

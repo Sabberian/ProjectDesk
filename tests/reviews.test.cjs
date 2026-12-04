@@ -126,7 +126,59 @@ test('blocked review sleeps through repeated turns and resumes once after verifi
  assert.match(f.work.waitReason,/Хеш/);assert.equal(f.jobs.length,initial);
  fs.writeFileSync(f.s.resolve(file),bytes);
  pipeline.suspend(f.root);wait.reconcile(pipeline,f.reviews,f.root);assert.equal(f.jobs.length,initial);
- pipeline.resume(f.root);wait.reconcile(pipeline,f.reviews,f.root);
+ pipeline.resume(f.root);
+ const uncertain={id:'u',workId:f.work.id,status:'answered',answerDelivery:{status:'unknown'}};
+ pipeline.state(f.root).decisions.push(uncertain);wait.reconcile(pipeline,f.reviews,f.root);
+ assert.equal(f.jobs.length,initial);
+ uncertain.answerDelivery.status='manually-reconciled';wait.reconcile(pipeline,f.reviews,f.root);
  assert.equal(f.work.scopeWait,undefined);assert.equal(f.jobs.length,2*initial);
  wait.reconcile(pipeline,f.reviews,f.root);assert.equal(f.jobs.length,2*initial);
+});
+
+test('review can adopt an approved manifest superset without adding write paths',t=>{
+ const f=setup(t),paths=['files/first','files/second'];
+ for(const name of paths)atomic(f.s.resolve(name),'data');
+ const ref=(name,rows)=>{atomic(f.s.resolve(name),rows);return {path:name,sha256:require('../lib/backups.cjs').digest(f.s.resolve(name))};};
+ plan(f,['requirements'],{scopeManifest:ref('files/one.json',[paths[0]])});
+ f.reviews.launch(f.root,f.work.id);
+ for(const run of f.reviews.state(f.root).runs)submit(f,run,report(f,run,'blocked'));
+ assert.throws(()=>plan(f,['requirements'],{scopeManifest:ref('files/subset.json',[paths[1]])}),/сужать/);
+ const next=plan(f,['requirements'],{scopeManifest:ref('files/both.json',paths)});
+ assert.deepEqual(next.basePaths,['files/app.js']);
+ assert.ok(paths.every(p=>next.paths.includes(p)));
+});
+
+test('same manifest rechecks the blocked run and never wakes twice',t=>{
+ const f=setup(t),{Pipeline}=require('../lib/pipeline.cjs'),wait=require('../lib/review-wait.cjs');
+ const pipeline=new Pipeline({store:()=>f.s,changed:()=>{}});
+ pipeline.state(f.root).works.push(f.work);pipeline.resume(f.root);
+ const file='files/same.json';atomic(f.s.resolve(file),['files/app.js']);
+ const ref={path:file,sha256:require('../lib/backups.cjs').digest(f.s.resolve(file))};
+ plan(f,['requirements'],{scopeManifest:ref});f.reviews.launch(f.root,f.work.id);
+ for(const run of f.reviews.state(f.root).runs)submit(f,run,report(f,run,'blocked'));
+ const initial=f.jobs.length;wait.register(pipeline,f.reviews,f.root,f.work.id,ref);
+ wait.reconcile(pipeline,f.reviews,f.root);wait.reconcile(pipeline,f.reviews,f.root);
+ assert.equal(f.jobs.length,2*initial);assert.equal(f.work.scopeWait,undefined);
+});
+
+test('overlapping manifest files and legacy directories count once in the fingerprint',t=>{
+ const f=setup(t);atomic(f.s.resolve('files/src/example.js'),'example');
+ const file='files/overlap.json';atomic(f.s.resolve(file),['files/src/example.js']);
+ const scopeManifest={path:file,sha256:require('../lib/backups.cjs').digest(f.s.resolve(file))};
+ const a=plan(f,['requirements'],{paths:['files/src'],scopeManifest});
+ const b=plan(f,['requirements'],{paths:['files/src/example.js'],scopeManifest});
+ assert.equal(f.reviews.fingerprint(f.root,a),f.reviews.fingerprint(f.root,b));
+});
+
+test('manifest-only schema pins the work and verifies exact byte sizes and hashes',t=>{
+ const f=setup(t);plan(f,['requirements']);
+ const name='files/app.js',src=f.s.resolve(name),file='files/verified-scope.json',hash=require('../lib/backups.cjs').digest;
+ const ref=id=>{atomic(f.s.resolve(file),{schema:1,workId:id,entries:[{path:name,size:fs.statSync(src).size,sha256:hash(src)}]});return {path:file,sha256:hash(f.s.resolve(file))};};
+ assert.throws(()=>plan(f,['requirements'],{paths:undefined,scopeManifest:ref('other-work')}),/другого направления/);
+ const scopeManifest=ref(f.work.id);
+ assert.throws(()=>plan(f,['requirements'],{scopeManifest}),/либо/);
+ const verified=plan(f,['requirements'],{paths:undefined,scopeManifest});
+ assert.deepEqual(verified.paths,[name]);
+ fs.writeFileSync(src,'modified');
+ assert.throws(()=>f.reviews.fingerprint(f.root,verified),/отличается/);
 });

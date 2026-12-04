@@ -373,6 +373,7 @@ app.whenReady().then(async()=>{
   for(const p of [store(coordinatorRoot).project(),...settings.projects])store(p.root).migrateDatabase();
   powerMonitor.on('suspend',()=>{for(const a of agents.values())if(a.busy){persistFragments(a);store(a.root).checkpoint('sleep',{summary:'Перед сном сохранён прогресс; результат внешних операций требует сверки.'});}});
   powerMonitor.on('resume',()=>inspectActive());
+  setInterval(reconcileReviewWaits,30000).unref();
   setInterval(()=>inspectActive(true),60000).unref();
   for(const p of settings.projects){
     try{for(const job of orchestration.state(p.root).jobs){
@@ -817,12 +818,23 @@ function reviewAction(s,data){
  if(data.op==='submit'){if(!info.workerId)throw Error('Отчёт отправляет независимый ревьюер');return store(s.root).transaction(()=>reviews.submit(s.root,info.workerId,args));}
  if(info.workerId)throw Error('Ревью назначает проектный супервизор');
  pipeline.resume(s.root);
+ if(data.op==='wait_scope')return waitForReviewScope(s.root,args.workId,args.scopeManifest);
  if(data.op==='plan')return reviews.configure(s.root,args);
  if(data.op==='start'||data.op==='recheck')return reviews.launch(s.root,args.workId);
  if(data.op==='fix')return reviews.fix(s.root,args.workId,args.findingIds);
  if(data.op==='accept'){const accepted=reviews.accept(s.root,args.workId,args.summary);if(accepted.accepted){const integrated=workspaces.integrate(s.root,args.workId);if(integrated.requiresDeletionApproval){pipeline.request(s.root,{id:'workspace-delete-'+args.workId+'-'+integrated.commit,workId:args.workId,question:'Принять удаление файлов из проверенного результата?',context:integrated.paths.join('\n'),options:[{label:'Разрешить удаление'},{label:'Оставить на паузе'}]});return {...accepted,waitingUser:true};}}return accepted;}
  throw Error('Неизвестная операция ревью');
 }
+function waitForReviewScope(root,workId,ref){
+  return require('./lib/review-wait.cjs').register(pipeline,reviews,root,workId,ref);
+}
+function reconcileReviewWaits(){
+  if(updateFrozen)return;
+  for(const root of pipeline.projects.keys()){
+    if(!closingProjects.has(root))require('./lib/review-wait.cjs').reconcile(pipeline,reviews,root);
+  }
+}
+handle('reviewWaitForScope',(root,workId,ref)=>{store(root);const wait=waitForReviewScope(root,workId,ref);pipeline.resume(root);return wait;});
 handle('reviewState',root=>{store(root);return reviews.snapshot(root);});
 function pipelineAction(s,data) {
   const info=sessionInfo(data.session||s.root),args=data.args||{};

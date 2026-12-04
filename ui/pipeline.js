@@ -131,7 +131,7 @@
 
   function workDialog(root,work) {
     const tasks=state.snapshot.tasks.filter(task=>task.workId===work.id);
-    modal('<div class="dialog-top"><h2>'+esc(work.title)+'</h2><button id="close-work" aria-label="Закрыть">×</button></div><p>'+esc(work.goal)+'</p><p class="small muted">'+esc(workStates[work.status])+' · '+esc(phases[work.phase])+'</p><div class="work-documents">'+
+    modal('<div class="dialog-top"><h2>'+esc(work.title)+'</h2><button id="close-work" aria-label="Закрыть">×</button></div><p>'+esc(work.goal)+'</p><p class="small muted">'+esc(work.waitReason || workStates[work.status])+' · '+esc(phases[work.phase])+'</p><div class="work-documents">'+
       (work.kind==='code'?['spec.md','plan.md','tasks.md','report.md','review.md','handoff.md'].map(file=>'<button class="secondary" data-spec-file="'+file+'">'+esc(file)+'</button>').join(''):'')+
       '</div><div id="work-document" class="chat-markdown"></div><h3>Задачи · '+tasks.length+'</h3>'+tasks.map(task=>'<p>'+esc(task.title)+' · '+esc(statuses[task.status])+'</p>').join('')+
       (work.status==='paused'?'<details><summary>Пометить как заменённое</summary><label>Чем заменено направление<textarea id="replacement-summary" maxlength="12000"></textarea></label><button class="secondary" id="replace-work">Перенести в историю</button></details>':'')+
@@ -172,11 +172,11 @@
       const tabs=$('.orchestration-tabs');
       if(tabs&&data.works.length){
         const strip=document.createElement('div');strip.className='work-strip';strip.setAttribute('aria-label','Направления в общем чате');
-        strip.innerHTML=data.works.filter(work=>!['done','superseded'].includes(work.status)).map(work=>'<button type="button" class="work-chip" data-work="'+esc(work.id)+'" data-status="'+esc(work.status)+'"><strong>'+esc(work.title)+'</strong><span>'+esc(workStates[work.status])+' · '+esc(phases[work.phase])+'</span></button>').join('');
+        strip.innerHTML=data.works.filter(work=>!['done','superseded'].includes(work.status)).map(work=>'<button type="button" class="work-chip" data-work="'+esc(work.id)+'" data-status="'+esc(work.status)+'"><strong>'+esc(work.title)+'</strong><span>'+esc(work.waitReason || workStates[work.status])+' · '+esc(phases[work.phase])+'</span></button>').join('');
         const completed=data.works.filter(work=>['done','superseded'].includes(work.status));
         if(completed.length){
           const history=document.createElement('button');history.type='button';history.className='work-history-button secondary';history.textContent='Завершённые · '+completed.length;
-          history.onclick=()=>modal('<div class="dialog-top"><h2>Завершённые направления</h2><button id="close-works" aria-label="Закрыть">×</button></div>'+completed.map(work=>'<button type="button" class="work-history-entry secondary" data-history-work="'+esc(work.id)+'">'+esc(work.title)+' · '+esc(workStates[work.status])+'</button>').join(''),dialog=>{
+          history.onclick=()=>modal('<div class="dialog-top"><h2>Завершённые направления</h2><button id="close-works" aria-label="Закрыть">×</button></div>'+completed.map(work=>'<button type="button" class="work-history-entry secondary" data-history-work="'+esc(work.id)+'">'+esc(work.title)+' · '+esc(work.waitReason || workStates[work.status])+'</button>').join(''),dialog=>{
             dialog.querySelector('#close-works').onclick=closeModal;
             dialog.querySelectorAll('[data-history-work]').forEach(button=>button.onclick=()=>{closeModal();workDialog(root,completed.find(work=>work.id===button.dataset.historyWork));});
           });

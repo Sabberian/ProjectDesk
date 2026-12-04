@@ -95,3 +95,38 @@ test('review read scopes exclude concurrent implementation writes but allow inde
 test('interrupted review without report is replaced; a persisted submitted report can retire its paused process',t=>{const f=setup(t);plan(f,['code','requirements']);f.reviews.launch(f.root,f.work.id);const first=f.reviews.state(f.root).runs[0];f.jobs.forEach(j=>j.status='paused');f.reviews.launch(f.root,f.work.id);assert.equal(first.status,'superseded');assert.equal(f.jobs[0].status,'cancelled');assert.equal(f.s.task(first.taskId).status,'superseded');const round2=f.reviews.state(f.root).runs.filter(r=>r.round===2);for(const r of round2)submit(f,r);f.jobs.find(j=>j.id===round2[0].workerId).status='paused';f.reviews.reconcile(f.root);assert.equal(f.jobs.find(j=>j.id===round2[0].workerId).status,'done');assert.equal(f.reviews.accept(f.root,f.work.id,'Reviewed after restart').accepted,true);assert.equal(f.reviews.accept(f.root,f.work.id,'Reviewed after restart').accepted,true);assert.equal(f.reviews.state(f.root).acceptances.length,1);});
 test('a new selected reviewer requires a new explicit supervisor acceptance',t=>{const f=setup(t);plan(f,['code','requirements']);f.reviews.launch(f.root,f.work.id);for(const r of f.reviews.state(f.root).runs)submit(f,r);f.reviews.accept(f.root,f.work.id,'Initial result');plan(f,['code','requirements','integration']);f.reviews.launch(f.root,f.work.id);submit(f,f.reviews.state(f.root).runs.at(-1));assert.throws(()=>f.reviews.assertAccepted(f.root,f.work.id),/review_accept/);f.reviews.accept(f.root,f.work.id,'Additional integration result reviewed');assert.doesNotThrow(()=>f.reviews.assertAccepted(f.root,f.work.id));});
 test('a completed correction cannot be assigned again before its independent recheck',t=>{const f=setup(t);plan(f,['code','requirements']);f.reviews.launch(f.root,f.work.id);for(const r of f.reviews.state(f.root).runs)submit(f,r,report(f,r,r.role==='code'?'changes':'pass',r.role==='code'?[finding]:[]));const issue=f.reviews.state(f.root).findings[0],task=f.reviews.fix(f.root,f.work.id,[issue.id]);f.s.saveTask({...f.s.task(task.id),status:'done'},'agent');f.jobs.find(j=>j.taskId===task.id).status='done';assert.throws(()=>f.reviews.fix(f.root,f.work.id,[issue.id]),/review_recheck/);f.reviews.launch(f.root,f.work.id);const second=f.reviews.state(f.root).runs.at(-1);submit(f,second,report(f,second,'changes'));assert.doesNotThrow(()=>f.reviews.fix(f.root,f.work.id,[issue.id]));});
+
+test('pinned manifest extends only review reads and detects changed manifests and bytes',t=>{
+ const f=setup(t),paths=Array.from({length:51},(_,i)=>'files/primary-'+i);
+ for(const p of paths)atomic(f.s.resolve(p),'primary');
+ const file='files/scope.json';atomic(f.s.resolve(file),paths);
+ const scopeManifest={path:file,sha256:require('../lib/backups.cjs').digest(f.s.resolve(file))};
+ const p=plan(f,['requirements'],{scopeManifest}),hash=f.reviews.fingerprint(f.root,p);
+ f.reviews.launch(f.root,f.work.id);
+ assert.ok(f.jobs[0].readPaths.includes(paths[50]));
+ assert.deepEqual(f.jobs[0].plan.writePaths,[f.reviews.state(f.root).runs[0].evidenceDir]);
+ atomic(f.s.resolve(paths[0]),'changed');
+ assert.notEqual(f.reviews.fingerprint(f.root,p),hash);
+ atomic(f.s.resolve(file),['files/other']);
+ assert.throws(()=>f.reviews.fingerprint(f.root,p),/Хеш/);
+});
+
+test('blocked review sleeps through repeated turns and resumes once after verified manifest delivery',t=>{
+ const f=setup(t),{Pipeline}=require('../lib/pipeline.cjs'),wait=require('../lib/review-wait.cjs');
+ const pipeline=new Pipeline({store:()=>f.s,changed:()=>{}});
+ pipeline.state(f.root).works.push(f.work);pipeline.resume(f.root);
+ plan(f,['requirements']);f.reviews.launch(f.root,f.work.id);
+ for(const run of f.reviews.state(f.root).runs)submit(f,run,report(f,run,'blocked'));
+ const initial=f.jobs.length,file='files/delivered.json',bytes=JSON.stringify(['files/app.js']);
+ const ref={path:file,sha256:require('node:crypto').createHash('sha256').update(bytes).digest('hex')};
+ wait.register(pipeline,f.reviews,f.root,f.work.id,ref);
+ for(let i=0;i<8;i++){wait.reconcile(pipeline,f.reviews,f.root);pipeline.afterSupervisor(f.root,f.jobs);}
+ assert.equal(pipeline.state(f.root).decisions.length,0);assert.equal(f.jobs.length,initial);
+ fs.writeFileSync(f.s.resolve(file),'[]');wait.reconcile(pipeline,f.reviews,f.root);
+ assert.match(f.work.waitReason,/Хеш/);assert.equal(f.jobs.length,initial);
+ fs.writeFileSync(f.s.resolve(file),bytes);
+ pipeline.suspend(f.root);wait.reconcile(pipeline,f.reviews,f.root);assert.equal(f.jobs.length,initial);
+ pipeline.resume(f.root);wait.reconcile(pipeline,f.reviews,f.root);
+ assert.equal(f.work.scopeWait,undefined);assert.equal(f.jobs.length,2*initial);
+ wait.reconcile(pipeline,f.reviews,f.root);assert.equal(f.jobs.length,2*initial);
+});

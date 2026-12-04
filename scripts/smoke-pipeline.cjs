@@ -5,8 +5,8 @@ const work=path.resolve(__dirname,'../.work'),id=randomUUID().slice(0,8);
 const profile=path.join(work,'pipeline-profile-'+id),control=path.join(work,'pipeline-control-'+id+'.json'),log=path.join(work,'pipeline-log-'+id+'.jsonl');
 const store=new Store(path.join(work,'pipeline-project-'+id));store.create('Несколько задач — один чат');
 const globals=new GlobalLibrary(path.join(profile,'global')),cfg=globals.config();cfg.importResult={skills:0};globals.save(cfg);
-atomic(path.join(profile,'settings.json'),{projects:[store.project()],workspaceIsolation:{[store.root]:false},backupEnabled:false,limitEnabled:true,codexPath:path.join(work,'missing-pipeline-codex.exe')});atomic(control,{});
-const env={...process.env,PROJECT_DESK_TEST_IN_PROCESS:'1',PROJECT_DESK_TEST_HIDE_WINDOW:'1',PROJECT_DESK_USER_DATA:profile};delete env.ELECTRON_RUN_AS_NODE;
+atomic(path.join(profile,'settings.json'),{projects:[store.project()],workspaceIsolation:{[store.root]:false},backupEnabled:false,limitEnabled:true,codexPath:process.env.DESK_PIPELINE_INSTALLED || require('electron')});atomic(control,{});
+const env={...process.env,PROJECT_DESK_TEST_IN_PROCESS:'1',PROJECT_DESK_TEST_MODE:'1',PROJECT_DESK_TEST_FIXTURE:path.join(__dirname,'fixtures/pipeline-server.cjs'),DESK_PIPELINE_CONTROL:control,DESK_PIPELINE_LOG:log,PROJECT_DESK_TEST_HIDE_WINDOW:'1',PROJECT_DESK_USER_DATA:profile};delete env.ELECTRON_RUN_AS_NODE;
 const wait=async(fn,label)=>{const until=Date.now()+30000;while(Date.now()<until){if(await fn())return;await new Promise(resolve=>setTimeout(resolve,100));}throw Error('Pipeline timeout: '+label);};
 (async()=>{
  const executable=process.env.DESK_PIPELINE_INSTALLED||(process.argv.includes('--packaged')?path.join(require('./package-location.cjs'),'ProjectDesk.exe'):null);
@@ -16,10 +16,10 @@ const wait=async(fn,label)=>{const until=Date.now()+30000;while(Date.now()<until
  const errors=[];page.on('pageerror',error=>errors.push(error.message));
  const api=(name,...args)=>page.evaluate(({name,args})=>window.desk.invoke(name,...args),{name,args});
  try{
-  await app.evaluate(({ipcMain},{fixture,control,log})=>{
-   const {Codex}=process.mainModule.require('./lib/codex.cjs'),{spawn}=process.mainModule.require('node:child_process');
-   const {ResourceMonitor}=process.mainModule.require('./lib/resource-monitor.cjs');ResourceMonitor.prototype.snapshot=()=>({cpu:2,freeMB:8192,cpuUsage:0,gpu:null});Codex.prototype.launch=function(){return spawn(process.execPath,[fixture],{windowsHide:true,stdio:['pipe','pipe','pipe'],env:{...process.env,ELECTRON_RUN_AS_NODE:'1',DESK_PIPELINE_CONTROL:control,DESK_PIPELINE_LOG:log}});};
-  },{fixture:path.join(__dirname,'fixtures/pipeline-server.cjs'),control,log});
+  await app.evaluate(()=>{
+   const {ResourceMonitor}=process.mainModule.require('./lib/resource-monitor.cjs');
+   ResourceMonitor.prototype.snapshot=()=>({cpu:2,freeMB:8192,cpuUsage:0,gpu:null});
+  });
   await page.locator('#global-orchestrator-nav').waitFor();await page.locator('.nav[data-nav=home]').click();await page.locator('.project-card').click();await page.locator('.nav[data-nav=chat]').click();
   await page.locator('#chat-input').fill('Создай два независимых направления: инвентарь и настройки игры.');
   await page.locator('#send-message').click();

@@ -24,3 +24,9 @@
 .consent-message{white-space:pre-wrap;overflow-wrap:anywhere}.agent-consent{margin:16px 24px}.agent-consent h3{margin-top:0}
 
 .quota-period progress{width:100%;height:8px;accent-color:#b5c7af;margin-top:10px}.quota-reset{margin:12px 0 4px}.quota-period p.small{margin-top:4px}.quota-empty{padding:12px 0}#quota-modal-body{max-height:65vh;overflow:auto}#open-limits{white-space:nowrap}
+
+.task-status-filters{display:flex;flex-wrap:wrap;gap:16px}.task-status-filters label{flex:1;min-width:180px}.task-status-row{display:grid;grid-template-columns:minmax(200px,1fr) minmax(240px,1fr);gap:20px;padding:18px 0;border-bottom:1px solid var(--line)}.task-status-title{text-align:left;font-size:16px;overflow-wrap:anywhere}.task-status-row p{margin:8px 0;overflow-wrap:anywhere}@media(max-width:1000px){.task-status-row{grid-template-columns:1fr;gap:4px}}
+
+.composer-footer{margin-top:12px;gap:10px;flex-wrap:wrap}.composer-footer .chat-hint{flex:1;min-width:160px}.board{grid-template-columns:repeat(6,minmax(210px,1fr));overflow-x:auto}
+
+.update-checkpoint-option{display:flex;align-items:flex-start;gap:10px;margin:14px 0}.update-checkpoint-option input[type=checkbox]{width:18px;height:18px;margin:0;flex:0 0 18px;accent-color:var(--accent)}

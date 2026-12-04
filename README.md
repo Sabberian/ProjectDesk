@@ -8,11 +8,14 @@ The application interface is currently in Russian. Project files, conversations,
 
 - A global coordinator chat spanning multiple projects, with access to individual supervisor and worker chats.
 - A daily desk with selectable task suggestions, pending decisions, and accepted results across projects. Windows notifications link back to the relevant view.
-- Kanban tasks, subtasks, dependencies, priorities, and resource-aware scheduling across projects.
+- Kanban tasks, subtasks, dependencies, priorities, and resource-aware scheduling across projects. The all-tasks view shows idle, queued, blocked and paused work without asking a model.
 - A unified inbox for questions, plan approvals, permissions, and important visual decisions.
 - Five review roles: code, integration testing, UX/UI, requirements, and domain expertise. Supervisors assign corrections and request rechecks before accepting results.
 - Project files, notes, skills, MCP connections, Markdown chat, and local Codex conversation import.
-- Bundled GitHub Spec Kit scaffolding for specification-driven code work.
+- Light, standard and strict workflows. New projects use standard planning; bundled GitHub Spec Kit scaffolding is available in strict mode. Existing work keeps its selected process.
+- Bounded role context and shared framework references fetched from a linked project on demand. A context link does not grant writes to another project or coordinate a shared Git repository.
+- Shared Git repositories with independent project mirrors, native integration locks, accepted-work proposals, stale-base detection and journaled synchronization. Repository filters, submodules and symlinks are not supported by this workflow.
+- File attachments and clipboard images in chat, persistent drafts, and stable text selection while responses stream.
 - Independent model, reasoning and speed settings for the global coordinator and project supervisors. Worker models can be selected by role or task.
 - Result cards, connection diagnostics and source-verified project briefs.
 - Full backups retain pending Git worktrees. Clean accepted worktrees can be backed up and removed from the app.
@@ -21,6 +24,22 @@ The application interface is currently in Russian. Project files, conversations,
 - Isolated Git worktrees for code tasks, staging review, conflict detection and controlled acceptance into project working files.
 - A separate per-user background process, tray controls, optional Windows login startup, and read-only session reconciliation after interruptions.
 - Project priorities, a shared executor budget, local backups, recovery checkpoints, and reversible project closure.
+
+## Sharing a repository
+
+In **Служба и проекты**, connect the same local Git repository to the relevant
+projects. Each receives its own `files/codebase` mirror. Agents work in the
+project's isolated task worktrees; a shared-context link carries references,
+not filesystem permissions.
+
+After independent acceptance, integrate the task worktree into its project,
+prepare a shared-repository proposal, then explicitly integrate that proposal.
+ProjectDesk requires a clean repository and the same base commit. Changes made
+by other projects appear as a stale base on refresh; synchronize before the next
+task. Independent local edits are retained, and conflicting edits stop the
+operation with both versions preserved. Restored projects are detached from
+external integration. The lock coordinates ProjectDesk processes; external Git
+clients still need their own coordination.
 
 ## Requirements
 
@@ -89,7 +108,7 @@ The gate is an external, user-managed component. The app does not ship a machine
 
 ## Current limits
 
-Project Desk is designed for one user on one Windows PC. The per-user background process continues while its UI is closed, as long as Windows is running and awake. Windows login startup is optional; it restores state without automatically resuming interrupted work. The Settings page checks official GitHub releases and prepares an update after verifying downloads and backups. Installation and rollback require a user action. Quota information can be delayed. The shared agent budget counts executors; supervisors use the same machine and still depend on available physical resources. Reviewers need the appropriate tools and access to run checks; unavailable checks are reported as blocked.
+Project Desk is designed for one user on one Windows PC. The per-user background process continues while its UI is closed, as long as Windows is running and awake. Windows login startup is optional; it restores state without automatically resuming interrupted work. The Settings page checks official GitHub releases or imports a local installer pair, then prepares an update after verifying installers and backups. New profile checkpoints follow the selected backup folder. Long preparation and verification report progress independently of the initiating RPC. Installation and rollback require a user action. Quota information can be delayed. The shared agent budget counts executors; supervisors use the same machine and still depend on available physical resources. Reviewers need the appropriate tools and access to run checks; unavailable checks are reported as blocked.
 
 ## Contributing
 

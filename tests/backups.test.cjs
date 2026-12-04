@@ -1,6 +1,29 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {Store,atomic,json}=require('../lib/store.cjs');const b=require('../lib/backups.cjs');
 function fixture(t){const base=fs.mkdtempSync(path.join(os.tmpdir(),'desk-backup-'));t.after(()=>fs.rmSync(base,{recursive:true,force:true}));const s=new Store(path.join(base,'project'));s.create('Game');return {base,s,copies:path.join(base,'copies')};}
+test('update checkpoints share unchanged backup bytes but restored projects are independent',t=>{
+ const {base,s,copies}=fixture(t);s.writeArtifact('files/large.bin','unchanged');s.writeArtifact('files/edit.txt','old');
+ const first=s.createBackup(copies,'before-update',()=>{},{full:true});
+ s.writeArtifact('files/edit.txt','new','utf8',s.fingerprint('files/edit.txt'));
+ const second=s.createBackup(copies,'before-update',()=>{},{full:true,incremental:true});assert.ok(second.reusedFiles>0);assert.ok(second.reusedBytes>0);
+ const a=path.join(first.path,'payload/files/large.bin'),bfile=path.join(second.path,'payload/files/large.bin');assert.ok(fs.statSync(a).nlink>=2);assert.equal(fs.statSync(s.resolve('files/large.bin')).nlink,1);
+ assert.equal(fs.readFileSync(path.join(first.path,'payload/files/edit.txt'),'utf8'),'old');assert.equal(fs.readFileSync(path.join(second.path,'payload/files/edit.txt'),'utf8'),'new');
+ b.verify(second.path);const restored=b.restore(second.path,path.join(base,'restored'));fs.writeFileSync(path.join(restored.root,'files/large.bin'),'changed restored');assert.equal(fs.readFileSync(a,'utf8'),'unchanged');assert.equal(fs.readFileSync(bfile,'utf8'),'unchanged');
+});
+test('unchanged projects reuse a fully verified non-automatic checkpoint without another file tree',t=>{
+ const {s,copies}=fixture(t);s.writeArtifact('files/file.bin','unchanged');const first=s.createBackup(copies,'before-update',()=>{},{full:true});const second=s.createBackup(copies,'before-update',()=>{},{full:true,incremental:true});assert.equal(second.path,first.path);assert.equal(second.reusedSnapshot,true);assert.equal(b.list(copies).length,1);assert.ok(fs.readdirSync(copies).every(n=>!n.startsWith('.incomplete')));b.verify(second.path);
+});
+test('automatic checkpoints are not reused as the sole update rollback reference',t=>{
+ const {s,copies}=fixture(t);const first=s.createBackup(copies,'automatic',()=>{},{full:true});const second=s.createBackup(copies,'before-update',()=>{},{full:true,incremental:true});assert.notEqual(second.path,first.path);assert.equal(b.list(copies).length,2);
+});
+test('deleting a file creates a new checkpoint instead of resurrecting it through whole-copy reuse',t=>{
+ const {s,copies}=fixture(t);s.writeArtifact('files/deleted.txt','old');const first=s.createBackup(copies,'before-update',()=>{},{full:true});fs.unlinkSync(s.resolve('files/deleted.txt'));const second=s.createBackup(copies,'before-update',()=>{},{full:true,incremental:true});assert.notEqual(second.path,first.path);assert.equal(fs.existsSync(path.join(second.path,'payload/files/deleted.txt')),false);b.verify(second.path);
+});
+test('corrupt reused payload never publishes a new checkpoint',t=>{
+ const {s,copies}=fixture(t);s.writeArtifact('files/file.bin','original');const first=s.createBackup(copies,'before-update',()=>{},{full:true});
+ fs.writeFileSync(path.join(first.path,'payload/files/file.bin'),'tampered');
+ assert.throws(()=>s.createBackup(copies,'before-update',()=>{},{full:true,incremental:true}),/повреждён/);assert.equal(b.list(copies).length,1);assert.ok(fs.readdirSync(copies).every(n=>!n.startsWith('.incomplete')));
+});
 test('snapshot verifies and restores all data as an independent project',t=>{const {base,s,copies}=fixture(t);const task=s.saveTask({title:'Character'});s.comment(task.id,'100 variants');s.writeDocument('notes/a.md','original');s.writeArtifact('files/data.bin',Buffer.from([0,255,128]).toString('base64'),'base64');s.writeArtifact('files/save.tmp','legitimate tmp file');fs.mkdirSync(s.resolve('files/empty'));atomic(s.resolve('chats/messages.json'),[{id:'m',role:'user',text:'Hello'}]);atomic(s.resolve('chats/runtime.json'),{threadId:'old-session',status:'working'});
   const snapshot=s.createBackup(copies,'manual');assert.equal(b.verify(snapshot.path).files,snapshot.files);assert.equal(b.list(copies,s.project().id).length,1);const restored=b.restore(snapshot.path,path.join(base,'restored')),r=new Store(restored.root);assert.notEqual(restored.id,s.project().id);assert.equal(r.task(task.id).comments[0].text,'100 variants');assert.equal(r.text('notes/a.md'),'original');assert.deepEqual(fs.readFileSync(r.resolve('files/data.bin')),Buffer.from([0,255,128]));assert.equal(r.text('files/save.tmp'),'legitimate tmp file');assert.equal(fs.existsSync(r.resolve('files/empty')),true);assert.equal(r.snapshot().runtime.threadId,undefined);assert.equal(r.snapshot().chat[0].text,'Hello');assert.equal(s.project().name,'Game');
 });

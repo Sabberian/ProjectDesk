@@ -45,7 +45,8 @@
     input.placeholder = 'Опиши задачу или спроси оркестратора…';
     input.setAttribute('aria-label', 'Сообщение оркестратору');
     const empty = $('.chat-messages .empty');
-    if (empty && !state.chatArchive) {
+    if (empty && $('.chat-messages .message')) empty.remove();
+    else if (empty && !state.chatArchive) {
       empty.className = 'empty chat-welcome';
       empty.innerHTML = '<span class="welcome-symbol" aria-hidden="true">✳</span><h2>Над чем работаем?</h2><p>Опиши цель. Оркестратор составит план,<br>подключит команду и проследит за результатом.</p><div class="welcome-prompts"><button type="button" data-prompt="Изучи проект и предложи следующий шаг.">Разобрать проект</button><button type="button" data-prompt="Помоги составить план разработки. Сначала уточни цель и ограничения.">Составить план</button><button type="button" data-prompt="Проверь текущие задачи и контрольные точки. Предложи, с чего продолжить работу.">Продолжить работу</button></div>';
       empty.querySelectorAll('[data-prompt]').forEach(button => {

@@ -1,7 +1,7 @@
 (() => {
   const oldContent=content,oldRender=render,oldNavigate=navigate;
   const pages={results:'Результаты',connections:'Подключения',briefs:'Сводки проекта'};
-  const status={active:'В работе',waiting_user:'Нужно решение',paused:'На паузе',done:'Готово',pass:'Пройдено',changes:'Нужны исправления',blocked:'Заблокировано',draft:'Черновик',verified:'Проверено',stale:'Источники изменились',server_ready:'Сервер отвечает',failed:'Ошибка'};
+  const status={active:'В работе',waiting_user:'Нужно решение',paused:'На паузе',superseded:'Заменено',done:'Готово',pass:'Пройдено',changes:'Нужны исправления',blocked:'Заблокировано',draft:'Черновик',verified:'Проверено',stale:'Источники изменились',server_ready:'Сервер отвечает',failed:'Ошибка'};
   const role={code:'Код',integration:'Интеграция',ux:'UX/UI',requirements:'Требования',domain:'Профильная проверка'};
   let value=null,filter='',pending=false;
   const root=()=>state.project?.root;
@@ -53,6 +53,15 @@
   function dialog(title,body,bind){
     modal('<div class="dialog-top"><h2>'+esc(title)+'</h2><button id="feature-close" aria-label="Закрыть">×</button></div>'+body,m=>{m.querySelector('#feature-close').onclick=closeModal;bind?.(m);});
   }
+  function releaseStagesHTML(stages={}){
+    const names={preparation:'Подготовка',review:'Ревью',runtime:'Выполнение',install:'Установка'},labels={NOT_RUN:'Не запускалось',unknown:'Нет подтверждения',PASS:'Пройдено',FAIL:'Не пройдено'};
+    return '<section aria-label="Этапы проверки и поставки"><h3>Этапы проверки и поставки</h3><dl>'+Object.entries(names).map(([key,name])=>'<div class="setting-row"><dt>'+name+'</dt><dd data-release-stage="'+key+'">'+esc(labels[stages[key]?.state]||labels.unknown)+'</dd></div>').join('')+'</dl><p class="small muted">Принятое ревью не означает, что результат выполнен или обновление установлено.</p></section>';
+  }
+  function timingHTML(timing){
+    if(!timing)return '<p class="muted">Время направления: нет данных.</p>';
+    const labels={wallMs:'Окно наблюдений',activeMs:'Выполнение',waitOnlyMs:'Только ожидание',unknownMs:'Активность неизвестна'},linked=timing.coverage.kind==='linked-work-cycle';
+    return '<section aria-label="Время направления"><h3>Цикл направления</h3><dl>'+Object.entries(labels).map(([key,label])=>'<div class="setting-row"><dt>'+label+'</dt><dd data-timing="'+key+'">'+esc((timing[key]/1000).toFixed(1))+' с</dd></div>').join('')+'</dl><p class="small muted">Наблюдаемых запусков: '+esc(timing.counts.jobs.known)+'. '+(linked?'Связанных сборок: '+esc(timing.coverage.linkedBuilds)+', обновлений и откатов: '+esc(timing.coverage.linkedUpdates)+'. Подтверждений и ответов: '+esc(timing.counts.manualInterventions.known)+'. Это нижние границы по сохранённой истории, не измерение человеческого труда. Окно может включать поставку после завершения направления.':'Сборка и установка вне этого отчёта.')+' Выполнение не означает загрузку CPU. Перекрывающиеся интервалы считаются один раз.</p>'+(timing.coverage.ambiguousUpdates?'<p class="muted">Неоднозначные связи установщика не включены в цикл.</p>':'')+(timing.coverage.droppedIntervals||timing.coverage.omittedEvents?'<p class="muted">Часть истории за пределами лимита. Непокрытое время остаётся неизвестным.</p>':'')+(timing.input?'<details><summary>Данные для повторного расчёта</summary><pre class="runtime-diff">'+esc(JSON.stringify(timing.input,null,2))+'</pre></details>':'')+'</section>';
+  }
   async function showResult(row){
     const r=await api('resultDetail',row.project.root,row.id);
     const files=[...new Set([...r.artifacts,...r.checks.flatMap(c=>c.evidence.map(e=>e.path).filter(Boolean))])];
@@ -60,7 +69,9 @@
     if(r.workspace?.status==='conflict')conflicts=await api('workspaceConflicts',r.project.root,r.id);
     if(r.workspace&&!r.workspace.archivedAt)diff=await api('workspaceDiff',r.project.root,r.id);
     dialog(r.title,'<p>'+esc(r.summary||status[r.status]||r.status)+'</p>'+
-      (r.acceptanceCurrent?'<p class="saved-label">Результат принят</p>':r.acceptanceReason?'<p class="muted">'+esc(r.acceptanceReason)+'</p>':'')+
+      (r.acceptanceCurrent?'<p class="saved-label">Ревью принято</p>':r.acceptanceReason?'<p class="muted">'+esc(r.acceptanceReason)+'</p>':'')+
+      releaseStagesHTML(r.releaseStages)+
+      timingHTML(r.timing)+
       r.checks.map(c=>'<p><strong>'+esc(role[c.role]||c.role)+'</strong> · '+esc(status[c.verdict]||'Ожидает отчёта')+'<br>'+esc(c.summary||'')+'</p>').join('')+
       r.findings.map(f=>'<p class="error-text">'+esc(f.title)+'</p>').join('')+
       files.map((file,i)=>button(file,'result-file',i)).join(' ')+

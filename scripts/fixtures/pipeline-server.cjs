@@ -82,7 +82,7 @@ readline.createInterface({input:process.stdin}).on('line',async line=>{
      const state=await tool('review_state'),run=state.runs[0];
      await tool('review_submit',{reviewId:run.id,verdict:'pass',summary:'Independently inspected fixture artifact against its approved acceptance criteria.',checks:[{description:'Fixture result matches plan',status:'pass',evidence:'Read files/inventory/result.txt'}],evidence:[{kind:'inspection',description:'Existing result artifact',path:'files/inventory/result.txt'}],findings:[],resolutions:[]});complete('Независимое ревью пройдено.');
     }else if(taskId){
-     workerRuns++;await tool('task_read',{taskId});
+     workerRuns++;busy=true;try{const assigned=await tool('task_read',{taskId});if(assigned.status==='done')workerRuns=Math.max(workerRuns,2);}finally{busy=false;}
      if(workerRuns>1){complete('Объяснение алгоритма: данные проверяются, затем сохраняются в результат. Уточнение пользователя учтено.');}
     }else await supervisor(p.input[0].text);
     break;

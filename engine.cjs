@@ -1111,6 +1111,28 @@ handle('runtimeOverview',()=>({service:{pid:process.pid,background:!inProcess},b
 function configureRuntime(root,options){if(root){store(root);if(options.sharedContextRoot!==undefined){if(projectBusy(root))throw Error('Сначала остановите исполнителей проекта');settings.sharedContextLinks=require('./lib/shared-context.cjs').configure(root,options.sharedContextRoot,settings.sharedContextLinks||{},settings.projects);}if(options.workflowMode!==undefined){if(!['light','standard','strict'].includes(options.workflowMode))throw Error('Неизвестный режим разработки');if(projectBusy(root))throw Error('Сначала остановите исполнителей проекта');settings.workflowModes??={};settings.workflowModes[root]=options.workflowMode;}if(options.priority!==undefined){if(!Number.isInteger(options.priority)||options.priority<1||options.priority>4)throw Error('Приоритет: 1–4');settings.projectPriorities??={};settings.projectPriorities[root]=options.priority;}if(options.isolation!==undefined){if(projectBusy(root))throw Error('Сначала остановите проект');settings.workspaceIsolation??={};settings.workspaceIsolation[root]=!!options.isolation;}}if(options.globalMaxAgents!==undefined){if(!Number.isInteger(options.globalMaxAgents)||options.globalMaxAgents<1||options.globalMaxAgents>16)throw Error('Лимит агентов: 1–16');settings.globalMaxAgents=options.globalMaxAgents;}saveSettings();send('orchestration',{root});return true;}
 handle('runtimeConfigure',configureRuntime);
 handle('recoveryInspect',async(root,workerId)=>{store(root).databaseStatus();return recovery.inspect(root,workerId?sessionKey(root,workerId):root);});
+function reviewedTransferPreview(root,workId){
+ store(root);assertProjectOpen(root);
+ const {plan}=reviews.assertReady(root,workId),scope=reviews.scope(root,plan);
+ const preview=workspaces.transferPreview(root,workId);
+ for(const file of preview.files)file.reviewed=scope.some(p=>p==='.'||file.path===p||file.path.startsWith(p+'/'));
+ return preview;
+}
+handle('reviewTransferPreview',reviewedTransferPreview);
+handle('reviewTransferApply',(root,workId,paths,token,summary)=>{
+ store(root);assertProjectOpen(root);backups.assertWritable(root);
+ if(!Array.isArray(paths)||!paths.length)throw Error('Выберите файлы');
+ const goal=workspaces.goal(root,workId),last=goal?.lastTransfer;
+ if(last&&typeof token==='string'&&last.token===token&&last.commit===goal.integratedCommit&&JSON.stringify([...last.paths].sort())===JSON.stringify([...paths].sort())){
+  reviews.assertAccepted(root,workId);workspaces.assertIntegrated(root,workId);return {accepted:true,integrated:true,commit:last.commit};
+ }
+ const preview=reviewedTransferPreview(root,workId);
+ if(paths.some(p=>!preview.files.some(f=>f.path===p&&f.reviewed)))throw Error('Выбран файл вне области независимого ревью');
+ workspaces.selectedTransfer(root,workId,paths,token);
+ const acceptance=reviews.accept(root,workId,summary);
+ if(!acceptance.accepted)return acceptance;
+ return {...acceptance,...workspaces.integrate(root,workId,{selection:{paths,token}})};
+});
 handle('workspaceDiff',(root,workId)=>{store(root);return workspaces.diff(root,workId);});
 handle('workspaceIntegrate',(root,workId)=>{store(root);reviews.assertAccepted(root,workId);return workspaces.integrate(root,workId);});
 function codebaseIdle(root){store(root);codebases.recover(root);backups.assertWritable(root);if(projectBusy(root)||builds.active.has(root)||backups.jobs.has(root)||maintenance?.busy.has(root)||orchestration.state(root).jobs.some(j=>['running','starting','queued','cancelling'].includes(j.status)))throw Error('Сначала приостановите очередь проекта и дождитесь завершения активных операций');}

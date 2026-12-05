@@ -13,6 +13,7 @@ const str={type:'string'};
 const globalLibrary=process.env.PROJECT_DESK_GLOBAL_ROOT?new (require('./lib/global-library.cjs').GlobalLibrary)(process.env.PROJECT_DESK_GLOBAL_ROOT):null;
 const roleTools=require('./lib/role-tools.cjs').allowed(process.env.PROJECT_DESK_ROLE);
 const tools=[
+ ...(process.env.PROJECT_DESK_DEMO_STATUS_TOKEN?[{name:'demo_task_status',description:'Read the current state of the configured Windows demo task through ProjectDesk.',inputSchema:schema({})}]:[]),
  {name:'workspace_state',description:'Supervisor: inspect isolated Git worktree staging and worker proposals. Original files change only after independent review and supervisor acceptance.',inputSchema:schema({})},
  {name:'workspace_diff',description:'Supervisor: inspect proposed changes against the canonical baseline.',inputSchema:{...schema({workId:str}),required:['workId']}},
  {name:'workspace_extend',description:'Supervisor: extend a goal worktree to include additional code/test/dependency paths before dispatch. Active workers must finish first.',inputSchema:{...schema({workId:str,paths:{type:'array',items:str}}),required:['workId','paths']}},
@@ -84,8 +85,8 @@ async function bridge(action,extra={}){if(!process.env.PROJECT_DESK_BRIDGE||!pro
  const request=action==='agentMutation'&&extra.tool==='artifact_write'
    ?require('./lib/bridge-body.cjs').encodeWrite(store.root,session,extra.args)
    :{headers:{'Content-Type':'application/json'},body:JSON.stringify({root:store.root,session,action,...extra})};
- const response=await fetch(process.env.PROJECT_DESK_BRIDGE,{method:'POST',headers:{Authorization:'Bearer '+process.env.PROJECT_DESK_BRIDGE_TOKEN,...request.headers,...(extra.tool==='artifact_copy'?{'X-Project-Desk-Copy':process.env.PROJECT_DESK_COPY_TOKEN||''}:{})},body:request.body,signal:AbortSignal.timeout(650000)});const r=await response.json();if(!r.ok)throw Error(r.error);return r.value;}
-const reads=['brief_list','context_pack','workspace_state','workspace_diff','review_state','portfolio_state','portfolio_history','codex_history','work_state','spec_read','team_history','team_state','unity_project_status','global_skill_list','global_skill_read','memory_list','project_context','task_read','document_list','file_list','file_read','project_search','artifact_read','build_recipes'];
+ const response=await fetch(process.env.PROJECT_DESK_BRIDGE,{method:'POST',headers:{Authorization:'Bearer '+process.env.PROJECT_DESK_BRIDGE_TOKEN,...request.headers,...(action==='demoStatus'?{'X-Project-Desk-Demo':process.env.PROJECT_DESK_DEMO_STATUS_TOKEN||''}:{}),...(extra.tool==='artifact_copy'?{'X-Project-Desk-Copy':process.env.PROJECT_DESK_COPY_TOKEN||''}:{})},body:request.body,signal:AbortSignal.timeout(650000)});const r=await response.json();if(!r.ok)throw Error(r.error);return r.value;}
+const reads=['demo_task_status','brief_list','context_pack','workspace_state','workspace_diff','review_state','portfolio_state','portfolio_history','codex_history','work_state','spec_read','team_history','team_state','unity_project_status','global_skill_list','global_skill_read','memory_list','project_context','task_read','document_list','file_list','file_read','project_search','artifact_read','build_recipes'];
 server.setRequestHandler(ListToolsRequestSchema,async()=>({tools:tools.filter(t=>!roleTools||roleTools.has(t.name)).map(t=>({...t,annotations:{readOnlyHint:reads.includes(t.name),destructiveHint:false,openWorldHint:false}}))}));
 server.setRequestHandler(CallToolRequestSchema,async({params})=>{
   try {
@@ -133,6 +134,7 @@ server.setRequestHandler(CallToolRequestSchema,async({params})=>{
       case 'file_list': {const all=store.files(a.path||'files'),offset=a.offset??0,limit=a.limit??50;result={entries:all.slice(offset,offset+limit),total:all.length,nextOffset:offset+limit<all.length?offset+limit:null};break;}
       case 'file_read': result=store.readChunk(a.path,a.offset??0,a.maxChars??12000);markInstruction(result);break;
       case 'project_search': result=store.search(a.query);break;
+      case 'demo_task_status': if(!process.env.PROJECT_DESK_DEMO_STATUS_TOKEN||Object.keys(a).length)throw Error('Недопустимый запрос статуса');result=await bridge('demoStatus');break;
       case 'build_recipes': result=await bridge('list');break;
       case 'build_run': result=await bridge('run',{recipeId:a.recipeId});break;
       case 'artifact_read': if(!a.path.startsWith('files/')||a.path!==path.posix.normalize(a.path))throw Error('Выберите файл в files/');result=store.documentInfo(a.path);break;

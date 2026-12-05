@@ -51,6 +51,17 @@ test('actual engine evidence callbacks and review index share host build artifac
  vm.runInContext('callback='+section('    executionEvidence:','\n    verifyExecution:').trim().slice('executionEvidence:'.length).replace(/,$/,''),context);
  vm.runInContext('verify='+section('    verifyExecution:','\n    store:').trim().slice('verifyExecution:'.length).replace(/,$/,''),context);
  f.reviews.executionStore=context.reviewExecutionStore;f.reviews.executionEvidence=context.callback;f.reviews.verifyExecution=context.verify;
+ // Desktop builds carry explicit null ownership. Host evidence must cover the
+ // review inputs and must never stand in for staged changes to the same source.
+ const jobPath=f.s.resolve('.builds/jobs/'+jobId+'.json'),originalJob=JSON.parse(fs.readFileSync(jobPath));
+ atomic(jobPath,{...originalJob,workId:null});
+ assert.throws(()=>context.reviewReceiptStore(f.root,f.work.id,receipt,recipe),/рабочей копии/);
+ const independent={...recipe,source:'files/published'},savedPlan=f.reviews.plan(f.root,f.work.id);
+ assert.throws(()=>context.reviewReceiptStore(f.root,f.work.id,receipt,independent),/область ревью/);
+ savedPlan.paths.push(independent.source);
+ assert.equal(context.reviewReceiptStore(f.root,f.work.id,receipt,independent),f.s);
+ savedPlan.paths.pop();
+ atomic(jobPath,originalJob);
  const integration=f.reviews.state(f.root).runs.find(r=>r.role==='integration'),args=report(f,integration);args.evidence[0].receiptId=receipt.id;submit(f,integration,args);
  assert.equal(integration.evidence[0].bundleHash,undefined);assert.equal(integration.evidence[0].reuseCoverage,'unknown');assert.equal(f.reviews.executionCurrent(f.root,integration),true);
  const current=f.reviews.executionEvidence(f.root,integration,integration.evidence[0]);assert.equal(current.artifacts[0].path.startsWith(artifact+'/'),true);
@@ -95,3 +106,148 @@ test('review read scopes exclude concurrent implementation writes but allow inde
 test('interrupted review without report is replaced; a persisted submitted report can retire its paused process',t=>{const f=setup(t);plan(f,['code','requirements']);f.reviews.launch(f.root,f.work.id);const first=f.reviews.state(f.root).runs[0];f.jobs.forEach(j=>j.status='paused');f.reviews.launch(f.root,f.work.id);assert.equal(first.status,'superseded');assert.equal(f.jobs[0].status,'cancelled');assert.equal(f.s.task(first.taskId).status,'superseded');const round2=f.reviews.state(f.root).runs.filter(r=>r.round===2);for(const r of round2)submit(f,r);f.jobs.find(j=>j.id===round2[0].workerId).status='paused';f.reviews.reconcile(f.root);assert.equal(f.jobs.find(j=>j.id===round2[0].workerId).status,'done');assert.equal(f.reviews.accept(f.root,f.work.id,'Reviewed after restart').accepted,true);assert.equal(f.reviews.accept(f.root,f.work.id,'Reviewed after restart').accepted,true);assert.equal(f.reviews.state(f.root).acceptances.length,1);});
 test('a new selected reviewer requires a new explicit supervisor acceptance',t=>{const f=setup(t);plan(f,['code','requirements']);f.reviews.launch(f.root,f.work.id);for(const r of f.reviews.state(f.root).runs)submit(f,r);f.reviews.accept(f.root,f.work.id,'Initial result');plan(f,['code','requirements','integration']);f.reviews.launch(f.root,f.work.id);submit(f,f.reviews.state(f.root).runs.at(-1));assert.throws(()=>f.reviews.assertAccepted(f.root,f.work.id),/review_accept/);f.reviews.accept(f.root,f.work.id,'Additional integration result reviewed');assert.doesNotThrow(()=>f.reviews.assertAccepted(f.root,f.work.id));});
 test('a completed correction cannot be assigned again before its independent recheck',t=>{const f=setup(t);plan(f,['code','requirements']);f.reviews.launch(f.root,f.work.id);for(const r of f.reviews.state(f.root).runs)submit(f,r,report(f,r,r.role==='code'?'changes':'pass',r.role==='code'?[finding]:[]));const issue=f.reviews.state(f.root).findings[0],task=f.reviews.fix(f.root,f.work.id,[issue.id]);f.s.saveTask({...f.s.task(task.id),status:'done'},'agent');f.jobs.find(j=>j.taskId===task.id).status='done';assert.throws(()=>f.reviews.fix(f.root,f.work.id,[issue.id]),/review_recheck/);f.reviews.launch(f.root,f.work.id);const second=f.reviews.state(f.root).runs.at(-1);submit(f,second,report(f,second,'changes'));assert.doesNotThrow(()=>f.reviews.fix(f.root,f.work.id,[issue.id]));});
+
+test('pinned manifest extends only review reads and detects changed manifests and bytes',t=>{
+ const f=setup(t),paths=Array.from({length:51},(_,i)=>'files/primary-'+i);
+ for(const p of paths)atomic(f.s.resolve(p),'primary');
+ const file='files/scope.json';atomic(f.s.resolve(file),paths);
+ const scopeManifest={path:file,sha256:require('../lib/backups.cjs').digest(f.s.resolve(file))};
+ const p=plan(f,['requirements'],{scopeManifest}),hash=f.reviews.fingerprint(f.root,p);
+ f.reviews.launch(f.root,f.work.id);
+ assert.ok(f.jobs[0].readPaths.includes(paths[50]));
+ assert.deepEqual(f.jobs[0].plan.writePaths,[f.reviews.state(f.root).runs[0].evidenceDir]);
+ atomic(f.s.resolve(paths[0]),'changed');
+ assert.notEqual(f.reviews.fingerprint(f.root,p),hash);
+ atomic(f.s.resolve(file),['files/other']);
+ assert.throws(()=>f.reviews.fingerprint(f.root,p),/Хеш/);
+});
+
+test('blocked review sleeps through repeated turns and resumes once after verified manifest delivery',t=>{
+ const f=setup(t),{Pipeline}=require('../lib/pipeline.cjs'),wait=require('../lib/review-wait.cjs');
+ const pipeline=new Pipeline({store:()=>f.s,changed:()=>{}});
+ pipeline.state(f.root).works.push(f.work);pipeline.resume(f.root);
+ plan(f,['requirements']);f.reviews.launch(f.root,f.work.id);
+ for(const run of f.reviews.state(f.root).runs)submit(f,run,report(f,run,'blocked'));
+ const initial=f.jobs.length,file='files/delivered.json',bytes=JSON.stringify(['files/app.js']);
+ const ref={path:file,sha256:require('node:crypto').createHash('sha256').update(bytes).digest('hex')};
+ const decisions=pipeline.state(f.root).decisions;
+ decisions.push({id:'global',status:'open'});
+ assert.throws(()=>wait.register(pipeline,f.reviews,f.root,f.work.id,ref),/решение проекта/);
+ assert.equal(f.work.scopeWait,undefined);decisions.pop();
+ wait.register(pipeline,f.reviews,f.root,f.work.id,ref);
+ for(let i=0;i<8;i++){wait.reconcile(pipeline,f.reviews,f.root);pipeline.afterSupervisor(f.root,f.jobs);}
+ assert.equal(pipeline.state(f.root).decisions.length,0);assert.equal(f.jobs.length,initial);
+ fs.writeFileSync(f.s.resolve(file),'[]');wait.reconcile(pipeline,f.reviews,f.root);
+ assert.match(f.work.waitReason,/Хеш/);assert.equal(f.jobs.length,initial);
+ fs.writeFileSync(f.s.resolve(file),bytes);
+ pipeline.suspend(f.root);wait.reconcile(pipeline,f.reviews,f.root);assert.equal(f.jobs.length,initial);
+ pipeline.resume(f.root);
+ const uncertain={id:'u',workId:f.work.id,status:'answered',answerDelivery:{status:'unknown'}};
+ pipeline.state(f.root).decisions.push(uncertain);wait.reconcile(pipeline,f.reviews,f.root);
+ assert.equal(f.jobs.length,initial);
+ uncertain.answerDelivery.status='manually-reconciled';wait.reconcile(pipeline,f.reviews,f.root);
+ assert.equal(f.work.scopeWait,undefined);assert.equal(f.jobs.length,2*initial);
+ wait.reconcile(pipeline,f.reviews,f.root);assert.equal(f.jobs.length,2*initial);
+});
+
+test('review can adopt an approved manifest superset without adding write paths',t=>{
+ const f=setup(t),paths=['files/first','files/second'];
+ for(const name of paths)atomic(f.s.resolve(name),'data');
+ const ref=(name,rows)=>{atomic(f.s.resolve(name),rows);return {path:name,sha256:require('../lib/backups.cjs').digest(f.s.resolve(name))};};
+ plan(f,['requirements'],{scopeManifest:ref('files/one.json',[paths[0]])});
+ f.reviews.launch(f.root,f.work.id);
+ for(const run of f.reviews.state(f.root).runs)submit(f,run,report(f,run,'blocked'));
+ assert.throws(()=>plan(f,['requirements'],{scopeManifest:ref('files/subset.json',[paths[1]])}),/сужать/);
+ const next=plan(f,['requirements'],{scopeManifest:ref('files/both.json',paths)});
+ assert.deepEqual(next.basePaths,['files/app.js']);
+ assert.ok(paths.every(p=>next.paths.includes(p)));
+});
+
+test('same manifest rechecks the blocked run and never wakes twice',t=>{
+ const f=setup(t),{Pipeline}=require('../lib/pipeline.cjs'),wait=require('../lib/review-wait.cjs');
+ const pipeline=new Pipeline({store:()=>f.s,changed:()=>{}});
+ pipeline.state(f.root).works.push(f.work);pipeline.resume(f.root);
+ const file='files/same.json';atomic(f.s.resolve(file),['files/app.js']);
+ const ref={path:file,sha256:require('../lib/backups.cjs').digest(f.s.resolve(file))};
+ plan(f,['requirements'],{scopeManifest:ref});f.reviews.launch(f.root,f.work.id);
+ for(const run of f.reviews.state(f.root).runs)submit(f,run,report(f,run,'blocked'));
+ const initial=f.jobs.length;wait.register(pipeline,f.reviews,f.root,f.work.id,ref);
+ wait.reconcile(pipeline,f.reviews,f.root);wait.reconcile(pipeline,f.reviews,f.root);
+ assert.equal(f.jobs.length,2*initial);assert.equal(f.work.scopeWait,undefined);
+});
+
+test('overlapping manifest files and legacy directories count once in the fingerprint',t=>{
+ const f=setup(t);atomic(f.s.resolve('files/src/example.js'),'example');
+ const file='files/overlap.json';atomic(f.s.resolve(file),['files/src/example.js']);
+ const scopeManifest={path:file,sha256:require('../lib/backups.cjs').digest(f.s.resolve(file))};
+ const a=plan(f,['requirements'],{paths:['files/src'],scopeManifest});
+ const b=plan(f,['requirements'],{paths:['files/src/example.js'],scopeManifest});
+ assert.equal(f.reviews.fingerprint(f.root,a),f.reviews.fingerprint(f.root,b));
+});
+
+test('manifest-only schema pins the work and verifies exact byte sizes and hashes',t=>{
+ const f=setup(t);plan(f,['requirements']);
+ const name='files/app.js',src=f.s.resolve(name),file='files/verified-scope.json',hash=require('../lib/backups.cjs').digest;
+ const ref=id=>{atomic(f.s.resolve(file),{schema:1,workId:id,entries:[{path:name,size:fs.statSync(src).size,sha256:hash(src)}]});return {path:file,sha256:hash(f.s.resolve(file))};};
+ assert.throws(()=>plan(f,['requirements'],{paths:undefined,scopeManifest:ref('other-work')}),/другого направления/);
+ const scopeManifest=ref(f.work.id);
+ assert.throws(()=>plan(f,['requirements'],{scopeManifest}),/либо/);
+ const verified=plan(f,['requirements'],{paths:undefined,scopeManifest});
+ assert.deepEqual(verified.paths,[name]);
+ fs.writeFileSync(src,'modified');
+ assert.throws(()=>f.reviews.fingerprint(f.root,verified),/отличается/);
+});
+
+test('mapped staging and host files cannot share a case alias',t=>{
+ const f=setup(t),{scopeVisitor,scopedManifest}=require('../lib/native-admission.cjs');
+ const first=f.s.resolve('files/staged'),second=f.s.resolve('files/host');
+ fs.writeFileSync(first,'stage');fs.writeFileSync(second,'host');
+ const store={resolve:p=>p==='files/Pkg/a'?first:second};
+ const visit=scopeVisitor();assert.equal(visit('files/Pkg/a',first),true);
+ assert.equal(visit('files/pkg/a',first),false);
+ assert.throws(()=>visit('files/pkg/a',second),/Неоднозначный/);
+ assert.throws(()=>scopedManifest(store,['files/Pkg/a','files/pkg/a']),/Неоднозначный/);
+});
+test('additive directories migrate to a complete exact manifest',t=>{
+ const f=setup(t),source='files/pkg/a',dir='files/pkg';
+ atomic(f.s.resolve(source),'entry');
+ const digest=require('../lib/backups.cjs').digest;
+ function ref(name,body){atomic(f.s.resolve(name),body);return {path:name,sha256:digest(f.s.resolve(name))};}
+ plan(f,['requirements'],{paths:[dir],scopeManifest:ref('files/legacy.json',[source])});
+ f.reviews.launch(f.root,f.work.id);
+ for(const run of f.reviews.state(f.root).runs)submit(f,run,report(f,run,'blocked'));
+ const file=f.s.resolve(source),entry={path:source,size:fs.statSync(file).size,sha256:digest(file)};
+ const manifest=ref('files/exact.json',{schema:1,workId:f.work.id,entries:[entry]});
+ assert.deepEqual(plan(f,['requirements'],{paths:undefined,scopeManifest:manifest}).paths,[source]);
+});
+
+test('legacy directory descendants remain eligible for a narrowly authorized review fix',t=>{
+ const f=setup(t);atomic(f.s.resolve('files/src/a'),'a');atomic(f.s.resolve('files/extra'),'b');
+ atomic(f.s.resolve('files/legacy.json'),['files/extra']);
+ const task=f.s.list('tasks')[0];f.s.saveTask({id:task.id,revision:task.revision,execution:{writePaths:['files/src']}},'agent');
+ plan(f,['code','requirements'],{paths:['files/src'],scopeManifest:{path:'files/legacy.json',sha256:require('../lib/backups.cjs').digest(f.s.resolve('files/legacy.json'))}});
+ f.reviews.launch(f.root,f.work.id);
+ for(const run of f.reviews.state(f.root).runs)submit(f,run,report(f,run,run.role==='code'?'changes':'pass',run.role==='code'?[finding]:[]));
+ const id=f.reviews.state(f.root).findings[0].id;
+ assert.throws(()=>f.reviews.fix(f.root,f.work.id,[id],['files/extra']),/вне области/);
+ const fix=f.reviews.fix(f.root,f.work.id,[id],['files/src/a']);
+ assert.deepEqual(fix.execution.writePaths,['files/src/a']);
+});
+test('persisted wait survives scheduler restart and one authorized resume',t=>{
+ const f=setup(t),{Pipeline}=require('../lib/pipeline.cjs'),wait=require('../lib/review-wait.cjs');
+ const open=()=>new Pipeline({store:()=>f.s,changed:()=>{}});
+ const first=open();first.state(f.root).works.push(f.work);first.resume(f.root);
+ plan(f,['requirements']);f.reviews.launch(f.root,f.work.id);
+ for(const run of f.reviews.state(f.root).runs)submit(f,run,report(f,run,'blocked'));
+ const initial=f.jobs.length,relative='files/restart.json',bytes=JSON.stringify(['files/app.js']);
+ const ref={path:relative,sha256:require('node:crypto').createHash('sha256').update(bytes).digest('hex')};
+ wait.register(first,f.reviews,f.root,f.work.id,ref);
+ const next=open();assert.equal(next.state(f.root).suspended,true);
+ assert.equal(next.work(f.root,f.work.id).scopeWait.sha256,ref.sha256);
+ fs.writeFileSync(f.s.resolve(relative),bytes);wait.reconcile(next,f.reviews,f.root);
+ assert.equal(f.jobs.length,initial);
+ next.resume(f.root);wait.reconcile(next,f.reviews,f.root);
+ assert.equal(f.jobs.length,initial*2);assert.equal(next.work(f.root,f.work.id).scopeWait,undefined);
+ const after=open();after.resume(f.root);wait.reconcile(after,f.reviews,f.root);
+ assert.equal(f.jobs.length,initial*2);assert.equal(after.state(f.root).decisions.length,0);
+});

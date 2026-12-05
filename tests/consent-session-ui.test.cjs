@@ -28,7 +28,7 @@ test('actual project dialog starts unchecked and sends scope only on explicit se
 for(const role of ['worker','coordinator'])test('actual '+role+' dialog preserves explicit session choice in its IPC route',async()=>{
  for(const selected of [false,true]){
   let html='',submit;const calls=[],actions={querySelector:()=>({}),prepend:()=>{}},context={esc:s=>s,formModal:(_title,s,cb)=>{html=s;submit=cb},$:()=>actions,document:{createElement:()=>({})},api:async(...a)=>calls.push(a),loadTeam:async()=>{},load:async()=>{},closeModal:()=>{},error:e=>{throw e}};
-  const fn=role==='worker'?actual('orchestration.js','function showWorkerConsent(','\n  taskDialog='):actual('pipeline.js','function permissionDialog(','\n  function workDialog(');
+  const fn=role==='worker'?actual('orchestration.js','function showWorkerConsent(','\n  taskDialog='):actual('pipeline.js','function permissionDialog(','\n  }')+'\n}';
   const show=vm.runInNewContext('('+fn+')',context);
   if(role==='worker')show('project','worker',view);else show('project',{id:'decision',consent:view});
   assert.doesNotMatch(html,/<input[^>]*\bchecked\b/);assert.equal(calls.length,0);await submit(new Map(selected?[['consent-session','session']]:[]));

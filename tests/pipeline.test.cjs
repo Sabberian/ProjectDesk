@@ -223,3 +223,18 @@ test('replacement preserves phase and approvals and refuses outstanding work or 
  assert.throws(()=>pipeline.updateWork(root,w.id,{status:'active'}),/заменено/);
  assert.equal(JSON.parse(fs.readFileSync(store.resolve('.orchestrator/pipeline.json'))).works[0].status,'superseded');
 });
+
+test('answered stall stays quiet until a job or phase changes',async t=>{
+ const f=setup(t),w=f.pipeline.createWork(f.root,{title:'Package',goal:'Check package',kind:'general'});
+ f.pipeline.resume(f.root);
+ const tick=jobs=>{f.pipeline.afterSupervisor(f.root,jobs);f.pipeline.acknowledge(f.root,f.pipeline.pending(f.root));};
+ for(let i=0;i<5;i++)tick([]);
+ const d=f.pipeline.state(f.root).decisions[0];
+ await f.pipeline.answer(f.root,d.id,{answers:{answer:'Продолжить с уточнением плана'}});
+ for(let i=0;i<12;i++)tick([]);
+ assert.equal(f.pipeline.state(f.root).decisions.length,1);
+ assert.ok(w.waitReason);
+ tick([{id:'finished',workId:w.id,status:'done'}]);
+ assert.equal(w.waitReason,undefined);
+ assert.equal(w.continuationAttempts,1);
+});

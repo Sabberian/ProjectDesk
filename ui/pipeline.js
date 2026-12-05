@@ -129,14 +129,40 @@
     }
   }
 
+  async function transferDialog(root,work) {
+    try {
+      const preview=await api('reviewTransferPreview',root,work.id);
+      const rows=preview.files.map((file,i)=>{
+        const enabled=file.reviewed&&!file.conflict&&file.source&&file.current!==file.source;
+        const reason=file.outsideWorkspace?'Вне области рабочей копии':file.conflict?'Конфликт с текущей версией':!file.reviewed?'Вне области ревью':!file.source?'Удаление':file.source===file.current?'Уже совпадает':'К переносу';
+        return '<p><label><input type="checkbox" data-index="'+i+'" '+(enabled?'':'disabled')+'> '+esc(file.path)+' · '+reason+'</label></p>';
+      });
+      modal('<div class="dialog-top"><h2>Выборочный перенос</h2><button id="close-transfer" aria-label="Закрыть">×</button></div>'+
+        '<p>Отметьте файлы для переноса. Остальные файлы сохранят текущую версию.</p>'+rows.join('')+
+        '<button id="apply-transfer" disabled>Перенести выбранные</button>',dialog=>{
+          dialog.querySelector('#close-transfer').onclick=closeModal;
+          const apply=dialog.querySelector('#apply-transfer');
+          const selected=()=>Array.from(dialog.querySelectorAll('input:checked'),el=>preview.files[Number(el.dataset.index)].path);
+          dialog.onchange=()=>{apply.disabled=!selected().length;};
+          apply.onclick=async()=>{apply.disabled=true;try{
+            const paths=selected(),result=await api('reviewTransferApply',root,work.id,paths,preview.token,'Выборочный перенос после независимого ревью');
+            if(result.waitingUser){closeModal();await load();render();return;}
+            closeModal();await load();render();
+          }catch(e){error(e);apply.disabled=!selected().length;}};
+        });
+    } catch(e){error(e);}
+  }
+
   function workDialog(root,work) {
     const tasks=state.snapshot.tasks.filter(task=>task.workId===work.id);
-    modal('<div class="dialog-top"><h2>'+esc(work.title)+'</h2><button id="close-work" aria-label="Закрыть">×</button></div><p>'+esc(work.goal)+'</p><p class="small muted">'+esc(workStates[work.status])+' · '+esc(phases[work.phase])+'</p><div class="work-documents">'+
+    modal('<div class="dialog-top"><h2>'+esc(work.title)+'</h2><button id="close-work" aria-label="Закрыть">×</button></div><p>'+esc(work.goal)+'</p><p class="small muted">'+esc(work.waitReason || workStates[work.status])+' · '+esc(phases[work.phase])+'</p><div class="work-documents">'+
       (work.kind==='code'?['spec.md','plan.md','tasks.md','report.md','review.md','handoff.md'].map(file=>'<button class="secondary" data-spec-file="'+file+'">'+esc(file)+'</button>').join(''):'')+
       '</div><div id="work-document" class="chat-markdown"></div><h3>Задачи · '+tasks.length+'</h3>'+tasks.map(task=>'<p>'+esc(task.title)+' · '+esc(statuses[task.status])+'</p>').join('')+
+      (work.kind==='code'&&work.phase==='review'?'<button class="secondary" id="preview-transfer">Проверить файлы для переноса</button>':'')+
       (work.status==='paused'?'<details><summary>Пометить как заменённое</summary><label>Чем заменено направление<textarea id="replacement-summary" maxlength="12000"></textarea></label><button class="secondary" id="replace-work">Перенести в историю</button></details>':'')+
       (work.summary?'<h3>Результат</h3><p>'+esc(work.summary)+'</p>':''),dialog=>{
         dialog.querySelector('#close-work').onclick=closeModal;
+        const preview=dialog.querySelector('#preview-transfer');if(preview)preview.onclick=()=>transferDialog(root,work);
         const replace=dialog.querySelector('#replace-work');
         if(replace)replace.onclick=async()=>{replace.disabled=true;try{await api('workSupersede',root,work.id,dialog.querySelector('#replacement-summary').value);closeModal();await load();render();}catch(e){error(e);}finally{replace.disabled=false;}};
         dialog.querySelectorAll('[data-spec-file]').forEach(button=>button.onclick=async()=>{
@@ -172,11 +198,11 @@
       const tabs=$('.orchestration-tabs');
       if(tabs&&data.works.length){
         const strip=document.createElement('div');strip.className='work-strip';strip.setAttribute('aria-label','Направления в общем чате');
-        strip.innerHTML=data.works.filter(work=>!['done','superseded'].includes(work.status)).map(work=>'<button type="button" class="work-chip" data-work="'+esc(work.id)+'" data-status="'+esc(work.status)+'"><strong>'+esc(work.title)+'</strong><span>'+esc(workStates[work.status])+' · '+esc(phases[work.phase])+'</span></button>').join('');
+        strip.innerHTML=data.works.filter(work=>!['done','superseded'].includes(work.status)).map(work=>'<button type="button" class="work-chip" data-work="'+esc(work.id)+'" data-status="'+esc(work.status)+'"><strong>'+esc(work.title)+'</strong><span>'+esc(work.waitReason || workStates[work.status])+' · '+esc(phases[work.phase])+'</span></button>').join('');
         const completed=data.works.filter(work=>['done','superseded'].includes(work.status));
         if(completed.length){
           const history=document.createElement('button');history.type='button';history.className='work-history-button secondary';history.textContent='Завершённые · '+completed.length;
-          history.onclick=()=>modal('<div class="dialog-top"><h2>Завершённые направления</h2><button id="close-works" aria-label="Закрыть">×</button></div>'+completed.map(work=>'<button type="button" class="work-history-entry secondary" data-history-work="'+esc(work.id)+'">'+esc(work.title)+' · '+esc(workStates[work.status])+'</button>').join(''),dialog=>{
+          history.onclick=()=>modal('<div class="dialog-top"><h2>Завершённые направления</h2><button id="close-works" aria-label="Закрыть">×</button></div>'+completed.map(work=>'<button type="button" class="work-history-entry secondary" data-history-work="'+esc(work.id)+'">'+esc(work.title)+' · '+esc(work.waitReason || workStates[work.status])+'</button>').join(''),dialog=>{
             dialog.querySelector('#close-works').onclick=closeModal;
             dialog.querySelectorAll('[data-history-work]').forEach(button=>button.onclick=()=>{closeModal();workDialog(root,completed.find(work=>work.id===button.dataset.historyWork));});
           });

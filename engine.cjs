@@ -91,10 +91,32 @@ function saveTool(root,kind,raw){
   atomic(store(root).resolve('.tools/config.json'),config);settings.toolTrust??={};settings.toolTrust[root]??={};settings.toolTrust[root][`${kind}:${item.id}`]=fingerprint(item);saveSettings();return toolsState(root);
 }
 function reviewExecutionStore(root,workId){const goal=workspaces.goal(root,workId);return goal&&!goal.archivedAt?require('./lib/workspaces.cjs').mapStore(store(root),{path:goal.path,paths:['.']}):store(root);}
+function reviewReceiptStore(root,workId,receipt,recipe){
+ const host=store(root),goal=workspaces.goal(root,workId);
+ const job=require('./lib/store.cjs').json(host.resolve('.builds/jobs/'+receipt.jobId+'.json'));
+ if(job?.workId&&job.workId!==workId)throw Error('Проверка относится к другому направлению');
+ if(!goal||goal.archivedAt)return host;
+ if(job?.workId===null){
+  if(goal.paths.some(p=>require('./lib/task-plan.cjs').pathsOverlap(p,recipe.source)))throw Error('Для изменяемых исходников требуется проверка в рабочей копии направления');
+  const scope=new Set(reviews.scope(root,reviews.plan(root,workId)));
+  const includes=file=>{while(!scope.has(file)){const end=file.lastIndexOf('/');if(end<0)return scope.has('.');file=file.slice(0,end);}return true;};
+  const sources=receipt.inputClosure?.source;
+  if(!sources?.length||!sources.every(row=>includes(recipe.source+'/'+row.path)))throw Error('Исходные файлы проверки должны входить в область ревью');
+  return host;
+ }
+ return reviewExecutionStore(root,workId);
+}
+
 function startBuild(root,recipeId,agent=false,workerId=null){if(codebases?.blocked(root))throw Error('Дождитесь операции с общей кодовой базой');backups?.assertWritable(root);const recipe=toolsConfig(root).recipes.find(r=>r.id===recipeId);if(!recipe||!trusted(root,'recipe',recipe))throw Error('Рецепт не активирован на этом компьютере');if(agent&&!recipe.agentAllowed)throw Error('Для этого рецепта не разрешён запуск агентом');const info=workerId?workspaces.info(root,orchestration.job(root,workerId)):null;const selected=info?require('./lib/workspaces.cjs').mapStore(store(root),{path:info.path,paths:['.']}):store(root);const result=builds.start(selected,recipe,{workId:workerId?orchestration.job(root,workerId).workId:null});builds.active.get(selected.root).ownerSession=workerId?sessionKey(root,workerId):root;return result;}
 async function startBridge(){
   bridge=http.createServer(async(req,res)=>{try{if(req.method!=='POST'||req.url!=='/build'||req.headers.authorization!=='Bearer '+bridgeToken){res.writeHead(403);res.end();return;}const data=await require('./lib/bridge-body.cjs').readRequest(req),s=store(data.root);let result;if(documentaryWorker(data.session||s.root))require('./lib/task-authority.cjs').assertBridge(data.action);
     if(data.action==='nativeAdmissionPing'){const info=sessionInfo(data.session||'');if(info.root!==s.root||!info.workerId||!orchestration.job(s.root,info.workerId).reviewId)throw Error('Недопустимый relay проверки');result={schema:1,ready:true,session:data.session};}
+    else if(data.action==='demoStatus'){
+      const info=sessionInfo(data.session||''), owner=agents.get(data.session);
+      if(info.root!==s.root||!info.workerId||!owner?.demoStatusToken||req.headers['x-project-desk-demo']!==owner.demoStatusToken||
+         !require('./lib/demo-status.cjs').granted(dataHome,s)||assertWorkerPlan(s.root,info.workerId).reviewId)throw Error('Нет допуска к статусу demo');
+      result=await require('./lib/demo-status.cjs').readStatus();
+    }
     else if(data.action==='list')result=toolsState(s.root).recipes.filter(r=>r.active&&r.agentAllowed).map(r=>({id:r.id,name:r.name,source:r.source,output:r.output}));
     else if(data.action==='run'){if(sessionInfo(data.session||s.root).workerId&&!assertWorkerPlan(s.root,sessionInfo(data.session).workerId).plan.exclusive.includes('asset-pipeline'))throw Error('Сборка требует ресурса asset-pipeline');result=await startBuild(s.root,data.recipeId,true,sessionInfo(data.session||s.root).workerId).done;}
     else if(data.action==='reviews')result=reviewAction(s,data);
@@ -221,7 +243,7 @@ async function ensureAgent(root){
     const nativeConfig=(await c.call('config/read',{})).config;if(documentary)authority.verifyConfig(nativeConfig);
     const native=nativeConfig?.mcp_servers||{};
     nativeHealthConfigs=native;
-    const config={mcp_servers:{...globals.connections(native,process.execPath,s.root),...activeConnections(root),project_desk:{command:nodePath,args:[path.join(__dirname,'mcp.cjs'),s.root],env:{ELECTRON_RUN_AS_NODE:'1',...(!documentary&&sessionInfo(root).workerId&&workspaces?.info(s.root,orchestration.job(s.root,sessionInfo(root).workerId))?{PROJECT_DESK_WORKTREE:JSON.stringify(workspaces.info(s.root,orchestration.job(s.root,sessionInfo(root).workerId)))}:{}),PROJECT_DESK_ROLE:sessionInfo(root).workerId?(orchestration.job(s.root,sessionInfo(root).workerId).reviewId?'reviewer:'+orchestration.job(s.root,sessionInfo(root).workerId).role:'worker'):(isCoordinator(root)?'coordinator':'supervisor'),PROJECT_DESK_TASK_ID:sessionInfo(root).workerId?orchestration.job(s.root,sessionInfo(root).workerId).taskId:'',PROJECT_DESK_GLOBAL_ROOT:globals.root,PROJECT_DESK_SESSION:root,PROJECT_DESK_BRIDGE:`http://127.0.0.1:${bridgePort}/build`,PROJECT_DESK_BRIDGE_TOKEN:bridgeToken,PROJECT_DESK_COPY_TOKEN:(a.copyToken=randomBytes(32).toString('hex'))},startup_timeout_sec:30,tool_timeout_sec:650,default_tools_approval_mode:'approve'}},model_reasoning_effort:'medium'};
+    const config={mcp_servers:{...globals.connections(native,process.execPath,s.root),...activeConnections(root),project_desk:{command:nodePath,args:[path.join(__dirname,'mcp.cjs'),s.root],env:{ELECTRON_RUN_AS_NODE:'1',...(!documentary&&sessionInfo(root).workerId&&workspaces?.info(s.root,orchestration.job(s.root,sessionInfo(root).workerId))?{PROJECT_DESK_WORKTREE:JSON.stringify(workspaces.info(s.root,orchestration.job(s.root,sessionInfo(root).workerId)))}:{}),PROJECT_DESK_ROLE:sessionInfo(root).workerId?(orchestration.job(s.root,sessionInfo(root).workerId).reviewId?'reviewer:'+orchestration.job(s.root,sessionInfo(root).workerId).role:'worker'):(isCoordinator(root)?'coordinator':'supervisor'),PROJECT_DESK_TASK_ID:sessionInfo(root).workerId?orchestration.job(s.root,sessionInfo(root).workerId).taskId:'',PROJECT_DESK_GLOBAL_ROOT:globals.root,PROJECT_DESK_SESSION:root,PROJECT_DESK_BRIDGE:`http://127.0.0.1:${bridgePort}/build`,PROJECT_DESK_BRIDGE_TOKEN:bridgeToken,...(!documentary&&sessionInfo(root).workerId&&!orchestration.job(s.root,sessionInfo(root).workerId).reviewId&&require('./lib/demo-status.cjs').granted(dataHome,s)?{PROJECT_DESK_DEMO_STATUS_TOKEN:(a.demoStatusToken=randomBytes(32).toString('hex'))}:{}),PROJECT_DESK_COPY_TOKEN:(a.copyToken=randomBytes(32).toString('hex'))},startup_timeout_sec:30,tool_timeout_sec:650,default_tools_approval_mode:'approve'}},model_reasoning_effort:'medium'};
     if(documentary)authority.constrain(config,native);
     a.toolsSignature=toolsSignature(root);a.accessMode=documentary?'protected':accessMode(root);
     const instructions=documentary?'Ты документальный исполнитель Project Desk. Отвечай по-русски. Прочитай project_context и обязательные инструкции. Записывай только заметки своей задачи через document_write; сохраняй checkpoint_save. Код, shell, внешние интеграции, сборка, установка и изменение спецификаций недоступны. Подготовка документа не означает проверку или принятие реализации.':'Ты агент локального приложения Project Desk. Отвечай по-русски. Работай в команде Project Desk. Работа запускается поручением в чате, доска отображает план и зависимости. Сначала прочитай project_desk.project_context. Для создания/изменения задач, заметок и артефактов используй MCP project_desk; '+permissions.instructions(a.accessMode)+' Не меняй пользовательские записи и не удаляй без подтверждения через MCP. Потенциально дорогие действия сначала обсуди в чате. Перед завершением сохрани checkpoint_save: что сделано, что осталось, следующий шаг. Поддерживай knowledge/map.md кратким, факты отделяй от гипотез. Если требуется выбор пользователя, поставь waiting, иначе можешь закрыть задачу сам. Сначала проверь уже подключённые Unity instances; не запускай второй редактор для уже открытого проекта. Для создания или открытия Unity используй project_desk.unity_project_status и unity_project_open: эти инструменты запускает приложение, им не требуется shell или рецепт сборки. После запуска дождись загрузки пакетов, проверь mcpforunity://instances, выбери экземпляр нужного проекта и проверь editor/state и read_console. Не путай настроенный MCP-сервер с подключённым редактором. Разработка в Assets и сборка через подключённый Unity MCP разрешены в рамках поручения. Используй проектные скиллы по необходимости. Не начинай новые задачи без поручения.';
@@ -341,8 +363,8 @@ app.whenReady().then(async()=>{
   });
   reviews=new (require('./lib/reviews.cjs').Reviews)({
     executionStore:reviewExecutionStore,
-    executionEvidence:(root,run,item)=>{const receipt=builds.receipts.read(item.receiptId),recipe=toolsConfig(root).recipes.find(r=>r.id===receipt.recipeId);if(!recipe||!trusted(root,'recipe',recipe))throw Error('Evidence recipe no longer trusted');const selected=reviewExecutionStore(root,run.workId);builds.verifyReceipt(selected,recipe,item.receiptId);const proof=require('./lib/runner-receipts.cjs'),artifacts=receipt.artifacts?proof.manifest(selected.resolve(receipt.artifacts.path)).map(a=>({...a,path:receipt.artifacts.path+'/'+a.path})):[];const plan=reviews.plan(root,run.workId);return require('./lib/release-evidence.cjs').fromRunner(receipt,{...plan,baseline:reviews.fingerprint(root,plan)},artifacts);},
-    verifyExecution:(root,run,item)=>{if(!item.receiptId)return false;const receipt=builds.receipts.read(item.receiptId),recipe=toolsConfig(root).recipes.find(r=>r.id===receipt.recipeId);if(!recipe||!trusted(root,'recipe',recipe))throw Error('Рецепт проверки больше не активен');const selected=reviewExecutionStore(root,run.workId);builds.verifyReceipt(selected,recipe,item.receiptId);return true;},
+    executionEvidence:(root,run,item)=>{const receipt=builds.receipts.read(item.receiptId),recipe=toolsConfig(root).recipes.find(r=>r.id===receipt.recipeId);if(!recipe||!trusted(root,'recipe',recipe))throw Error('Evidence recipe no longer trusted');const selected=reviewReceiptStore(root,run.workId,receipt,recipe);builds.verifyReceipt(selected,recipe,item.receiptId);const proof=require('./lib/runner-receipts.cjs'),artifacts=receipt.artifacts?proof.manifest(selected.resolve(receipt.artifacts.path)).map(a=>({...a,path:receipt.artifacts.path+'/'+a.path})):[];const plan=reviews.plan(root,run.workId);return require('./lib/release-evidence.cjs').fromRunner(receipt,{...plan,baseline:reviews.fingerprint(root,plan)},artifacts);},
+    verifyExecution:(root,run,item)=>{if(!item.receiptId)return false;const receipt=builds.receipts.read(item.receiptId),recipe=toolsConfig(root).recipes.find(r=>r.id===receipt.recipeId);if(!recipe||!trusted(root,'recipe',recipe))throw Error('Рецепт проверки больше не активен');const selected=reviewReceiptStore(root,run.workId,receipt,recipe);builds.verifyReceipt(selected,recipe,item.receiptId);return true;},
     store:(root,workId)=>workId?workspaces.goalStore(root,workId):store(root),work:(root,id)=>pipeline.work(root,id),specHash:(root,work)=>specKit.hash(store(root),work),assertApproved:(root,id)=>pipeline.assertApproved(root,id),
     reviewReason:(root,job)=>orchestration.reason(root,job),saveJobs:root=>orchestration.save(root),jobs:root=>orchestration.state(root).jobs,dispatch:(root,ids,metadata)=>orchestration.dispatch(root,ids,metadata),
     changed:root=>send('orchestration',{root}),enqueue:(root,event)=>pipeline.enqueue(root,event),
@@ -373,6 +395,7 @@ app.whenReady().then(async()=>{
   for(const p of [store(coordinatorRoot).project(),...settings.projects])store(p.root).migrateDatabase();
   powerMonitor.on('suspend',()=>{for(const a of agents.values())if(a.busy){persistFragments(a);store(a.root).checkpoint('sleep',{summary:'Перед сном сохранён прогресс; результат внешних операций требует сверки.'});}});
   powerMonitor.on('resume',()=>inspectActive());
+  setInterval(reconcileReviewWaits,30000).unref();
   setInterval(()=>inspectActive(true),60000).unref();
   for(const p of settings.projects){
     try{for(const job of orchestration.state(p.root).jobs){
@@ -817,12 +840,23 @@ function reviewAction(s,data){
  if(data.op==='submit'){if(!info.workerId)throw Error('Отчёт отправляет независимый ревьюер');return store(s.root).transaction(()=>reviews.submit(s.root,info.workerId,args));}
  if(info.workerId)throw Error('Ревью назначает проектный супервизор');
  pipeline.resume(s.root);
+ if(data.op==='wait_scope')return waitForReviewScope(s.root,args.workId,args.scopeManifest);
  if(data.op==='plan')return reviews.configure(s.root,args);
  if(data.op==='start'||data.op==='recheck')return reviews.launch(s.root,args.workId);
- if(data.op==='fix')return reviews.fix(s.root,args.workId,args.findingIds);
+ if(data.op==='fix')return reviews.fix(s.root,args.workId,args.findingIds,args.writePaths);
  if(data.op==='accept'){const accepted=reviews.accept(s.root,args.workId,args.summary);if(accepted.accepted){const integrated=workspaces.integrate(s.root,args.workId);if(integrated.requiresDeletionApproval){pipeline.request(s.root,{id:'workspace-delete-'+args.workId+'-'+integrated.commit,workId:args.workId,question:'Принять удаление файлов из проверенного результата?',context:integrated.paths.join('\n'),options:[{label:'Разрешить удаление'},{label:'Оставить на паузе'}]});return {...accepted,waitingUser:true};}}return accepted;}
  throw Error('Неизвестная операция ревью');
 }
+function waitForReviewScope(root,workId,ref){
+  return require('./lib/review-wait.cjs').register(pipeline,reviews,root,workId,ref);
+}
+function reconcileReviewWaits(){
+  if(updateFrozen)return;
+  for(const root of pipeline.projects.keys()){
+    if(!closingProjects.has(root))require('./lib/review-wait.cjs').reconcile(pipeline,reviews,root);
+  }
+}
+handle('reviewWaitForScope',(root,workId,ref)=>{store(root);const wait=waitForReviewScope(root,workId,ref);pipeline.resume(root);return wait;});
 handle('reviewState',root=>{store(root);return reviews.snapshot(root);});
 function pipelineAction(s,data) {
   const info=sessionInfo(data.session||s.root),args=data.args||{};
@@ -1077,6 +1111,28 @@ handle('runtimeOverview',()=>({service:{pid:process.pid,background:!inProcess},b
 function configureRuntime(root,options){if(root){store(root);if(options.sharedContextRoot!==undefined){if(projectBusy(root))throw Error('Сначала остановите исполнителей проекта');settings.sharedContextLinks=require('./lib/shared-context.cjs').configure(root,options.sharedContextRoot,settings.sharedContextLinks||{},settings.projects);}if(options.workflowMode!==undefined){if(!['light','standard','strict'].includes(options.workflowMode))throw Error('Неизвестный режим разработки');if(projectBusy(root))throw Error('Сначала остановите исполнителей проекта');settings.workflowModes??={};settings.workflowModes[root]=options.workflowMode;}if(options.priority!==undefined){if(!Number.isInteger(options.priority)||options.priority<1||options.priority>4)throw Error('Приоритет: 1–4');settings.projectPriorities??={};settings.projectPriorities[root]=options.priority;}if(options.isolation!==undefined){if(projectBusy(root))throw Error('Сначала остановите проект');settings.workspaceIsolation??={};settings.workspaceIsolation[root]=!!options.isolation;}}if(options.globalMaxAgents!==undefined){if(!Number.isInteger(options.globalMaxAgents)||options.globalMaxAgents<1||options.globalMaxAgents>16)throw Error('Лимит агентов: 1–16');settings.globalMaxAgents=options.globalMaxAgents;}saveSettings();send('orchestration',{root});return true;}
 handle('runtimeConfigure',configureRuntime);
 handle('recoveryInspect',async(root,workerId)=>{store(root).databaseStatus();return recovery.inspect(root,workerId?sessionKey(root,workerId):root);});
+function reviewedTransferPreview(root,workId){
+ store(root);assertProjectOpen(root);
+ const {plan}=reviews.assertReady(root,workId),scope=reviews.scope(root,plan);
+ const preview=workspaces.transferPreview(root,workId);
+ for(const file of preview.files)file.reviewed=!file.outsideWorkspace&&scope.some(p=>p==='.'||file.path===p||file.path.startsWith(p+'/'));
+ return preview;
+}
+handle('reviewTransferPreview',reviewedTransferPreview);
+handle('reviewTransferApply',(root,workId,paths,token,summary)=>{
+ store(root);assertProjectOpen(root);backups.assertWritable(root);
+ if(!Array.isArray(paths)||!paths.length)throw Error('Выберите файлы');
+ const goal=workspaces.goal(root,workId),last=goal?.lastTransfer;
+ if(last&&typeof token==='string'&&last.token===token&&last.commit===goal.integratedCommit&&JSON.stringify([...last.paths].sort())===JSON.stringify([...paths].sort())){
+  reviews.assertAccepted(root,workId);workspaces.assertIntegrated(root,workId);return {accepted:true,integrated:true,commit:last.commit};
+ }
+ const preview=reviewedTransferPreview(root,workId);
+ if(paths.some(p=>!preview.files.some(f=>f.path===p&&f.reviewed)))throw Error('Выбран файл вне области независимого ревью');
+ workspaces.selectedTransfer(root,workId,paths,token);
+ const acceptance=reviews.accept(root,workId,summary);
+ if(!acceptance.accepted)return acceptance;
+ return {...acceptance,...workspaces.integrate(root,workId,{selection:{paths,token}})};
+});
 handle('workspaceDiff',(root,workId)=>{store(root);return workspaces.diff(root,workId);});
 handle('workspaceIntegrate',(root,workId)=>{store(root);reviews.assertAccepted(root,workId);return workspaces.integrate(root,workId);});
 function codebaseIdle(root){store(root);codebases.recover(root);backups.assertWritable(root);if(projectBusy(root)||builds.active.has(root)||backups.jobs.has(root)||maintenance?.busy.has(root)||orchestration.state(root).jobs.some(j=>['running','starting','queued','cancelling'].includes(j.status)))throw Error('Сначала приостановите очередь проекта и дождитесь завершения активных операций');}

@@ -134,7 +134,7 @@
       const preview=await api('reviewTransferPreview',root,work.id);
       const rows=preview.files.map((file,i)=>{
         const enabled=file.reviewed&&!file.conflict&&file.source&&file.current!==file.source;
-        const reason=file.conflict?'Конфликт с текущей версией':!file.reviewed?'Вне области ревью':!file.source?'Удаление':file.source===file.current?'Уже совпадает':'К переносу';
+        const reason=file.outsideWorkspace?'Вне области рабочей копии':file.conflict?'Конфликт с текущей версией':!file.reviewed?'Вне области ревью':!file.source?'Удаление':file.source===file.current?'Уже совпадает':'К переносу';
         return '<p><label><input type="checkbox" data-index="'+i+'" '+(enabled?'':'disabled')+'> '+esc(file.path)+' · '+reason+'</label></p>';
       });
       modal('<div class="dialog-top"><h2>Выборочный перенос</h2><button id="close-transfer" aria-label="Закрыть">×</button></div>'+

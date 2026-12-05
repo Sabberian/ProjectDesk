@@ -1115,7 +1115,7 @@ function reviewedTransferPreview(root,workId){
  store(root);assertProjectOpen(root);
  const {plan}=reviews.assertReady(root,workId),scope=reviews.scope(root,plan);
  const preview=workspaces.transferPreview(root,workId);
- for(const file of preview.files)file.reviewed=scope.some(p=>p==='.'||file.path===p||file.path.startsWith(p+'/'));
+ for(const file of preview.files)file.reviewed=!file.outsideWorkspace&&scope.some(p=>p==='.'||file.path===p||file.path.startsWith(p+'/'));
  return preview;
 }
 handle('reviewTransferPreview',reviewedTransferPreview);

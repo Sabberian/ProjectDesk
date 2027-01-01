@@ -8,6 +8,9 @@ async function wait(fn,label){const until=Date.now()+180000;while(Date.now()<unt
 (async()=>{const executable=process.env.DESK_REVIEW_INSTALLED,launch=executable?{executablePath:executable,args:[]}:{args:[path.join(__dirname,'..')]};let app=await electron.launch({...launch,env}),page=await app.firstWindow();const errors=[];page.on('pageerror',e=>errors.push(e.message));const api=(name,...args)=>page.evaluate(({name,args})=>window.desk.invoke(name,...args),{name,args});
 try{await page.locator('#global-orchestrator-nav').waitFor();await app.evaluate(()=>{
  const {ResourceMonitor}=process.mainModule.require('./lib/resource-monitor.cjs');
+ // Unpackaged Electron has no installed TokenProof helper. Use the same
+ // synthetic machine for the scheduler's sustained RAM and commit forecast.
+ ResourceMonitor.prototype.heavyCapacity=()=>({stableMB:8192,commitMB:16384});
  ResourceMonitor.prototype.snapshot=()=>({cpu:1,freeMB:8192,totalMB:16384,cpuUsage:0,gpu:null});
 });
  await api('saveTool',s.root,'recipe',{id:'fixture-math',metricStage:'test',name:'Fixture arithmetic',command:'$node',args:['math.test.cjs'],source:'files/app',output:'out',network:false,agentAllowed:true,timeoutSec:30});

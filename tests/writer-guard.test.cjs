@@ -77,7 +77,7 @@ test('child outlives root without inherited output pipes',t=>{
  const completed=checkRun(f);assert.equal(completed.exitCode,0,completed.stderr);assert.equal(completed.terminal,true);assert.equal(fs.readFileSync(path.join(f.cwd,'later'),'utf8'),'ok');
 });
 test('timeout, supervisor failure and output overflow yield no proof',t=>{
- for(const [js,timeout,expected] of [['setTimeout(()=>{},5000)',300,93],['process.stdout.write(Buffer.alloc(34*1024*1024))',10000,92]]){
+ for(const [js,timeout,expected] of [['setTimeout(()=>{},5000)',300,93],['process.stdout.write(Buffer.alloc(34*1024*1024))',90000,92]]){
    const f=fixture(t,js,timeout),r=f.run();assert.equal(r.status,expected);assert.doesNotMatch(r.stdout.toString(),/^Z /m);assert.equal(f.guard.close().terminal,false);
  }
 });

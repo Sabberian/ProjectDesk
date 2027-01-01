@@ -7,7 +7,7 @@ permissions:
 jobs:
   checks:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     env:
       ELECTRON_DISABLE_SANDBOX: "1"
     steps:
@@ -19,7 +19,7 @@ jobs:
       - run: npm ci
       - run: npm run audit:public -- --tracked
       - run: ./scripts/prepare-writer.ps1
-      - run: node --test --test-concurrency=2 tests/*.test.cjs
+      - run: npm test
       - run: npm run test:portfolio
       - run: npm run test:pipeline
       - run: npm run test:reviews

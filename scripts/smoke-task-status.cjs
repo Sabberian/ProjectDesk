@@ -21,7 +21,9 @@ const env={...process.env,PROJECT_DESK_TEST_IN_PROCESS:'1',PROJECT_DESK_TEST_HID
  await page.screenshot({path:path.join(root,'all-tasks.png')});
  assert.equal((await page.evaluate(()=>window.desk.invoke('memoryState'))).agents.resident,0,'status page must not start agents');
  await page.locator('#runtime-nav').click();await page.locator('[data-workflow]').first().waitFor();
- const workflow=page.locator('[data-workflow="'+a.project().id+'"]');await workflow.selectOption('light');
+ const workflow=page.locator('[data-workflow="'+a.project().id+'"]');await workflow.selectOption('auto');
+ await waitAPI(()=>page.evaluate(id=>window.desk.invoke('runtimeOverview').then(x=>x.projects.find(p=>p.id===id).workflowMode==='auto'),a.project().id));
+ await workflow.selectOption('light');
  await waitAPI(()=>page.evaluate(id=>window.desk.invoke('runtimeOverview').then(x=>x.projects.find(p=>p.id===id).workflowMode==='light'),a.project().id));
  await page.locator('[data-shared-context="'+b.project().id+'"]').selectOption(a.root);
  await waitAPI(()=>page.evaluate(({id,root})=>window.desk.invoke('runtimeOverview').then(x=>x.projects.find(p=>p.id===id).sharedContextRoot===root),{id:b.project().id,root:a.root}));

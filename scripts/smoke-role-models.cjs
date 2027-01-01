@@ -19,7 +19,7 @@ delete env.ELECTRON_RUN_AS_NODE;
  const page=await app.firstWindow();
  const invoke=(name,...args)=>page.evaluate(({name,args})=>window.desk.invoke(name,...args),{name,args});
  try{
-  await app.evaluate(()=>{process.mainModule.require('./lib/resource-monitor.cjs').ResourceMonitor.prototype.snapshot=()=>({cpu:2,freeMB:8192,cpuUsage:0,gpu:null});});
+  await app.evaluate(()=>{process.mainModule.require('./lib/resource-monitor.cjs').ResourceMonitor.prototype.snapshot=()=>({cpu:2,freeMB:8192,totalMB:16384,cpuUsage:0,gpu:null});});
   const boot=await invoke('bootstrap');
   await page.locator('#global-orchestrator-nav').click();
   await page.locator('#agent-model').waitFor({state:'attached'});

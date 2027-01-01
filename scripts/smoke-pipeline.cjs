@@ -10,6 +10,18 @@ const env={...process.env,PROJECT_DESK_TEST_IN_PROCESS:'1',PROJECT_DESK_TEST_MOD
 const wait=async(fn,label)=>{const until=Date.now()+30000;while(Date.now()<until){if(await fn())return;await new Promise(resolve=>setTimeout(resolve,100));}throw Error('Pipeline timeout: '+label);};
 (async()=>{
  const executable=process.env.DESK_PIPELINE_INSTALLED||(process.argv.includes('--packaged')?path.join(require('./package-location.cjs'),'ProjectDesk.exe'):null);
+ const runtime=executable?path.join(path.dirname(executable),'resources','app'):path.resolve(__dirname,'..');
+ const entry=path.join(runtime,'engine.cjs'),resolve=require('node:module').createRequire(entry);
+ const imports=[...fs.readFileSync(entry,'utf8').matchAll(/require\(['"](\.\.?\/[^'"]+\.cjs)['"]\)/g)].map(m=>m[1]);
+ for(const specifier of new Set(imports))resolve.resolve(specifier);
+ assert.ok(imports.includes('./lib/role-tools.cjs'));
+ assert.deepEqual(resolve('./lib/role-tools.cjs').assignment({description:'requiredTools: workspace_diff'}),['workspace_diff']);
+ if(executable){
+  const proof=resolve('./lib/snapshot-proof.cjs');
+  assert.ok(proof.packaged());
+  const bytes=fs.readFileSync(entry);
+  assert.ok(proof.verify(entry,bytes.length,require('node:crypto').createHash('sha256').update(bytes).digest('hex')));
+ }
  const launch=executable?{executablePath:executable,args:[]}:{args:[path.join(__dirname,'..')]};
  let app=await electron.launch({...launch,env}),page=await app.firstWindow();
  page.setDefaultTimeout(20000);await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().forEach(w=>w.showInactive()));
@@ -18,9 +30,19 @@ const wait=async(fn,label)=>{const until=Date.now()+30000;while(Date.now()<until
  try{
   await app.evaluate(()=>{
    const {ResourceMonitor}=process.mainModule.require('./lib/resource-monitor.cjs');
-   ResourceMonitor.prototype.snapshot=()=>({cpu:2,freeMB:8192,cpuUsage:0,gpu:null});
+   ResourceMonitor.prototype.snapshot=()=>({cpu:2,freeMB:8192,totalMB:16384,cpuUsage:0,gpu:null});
   });
   await page.locator('#global-orchestrator-nav').waitFor();await page.locator('.nav[data-nav=home]').click();await page.locator('.project-card').click();await page.locator('.nav[data-nav=chat]').click();
+  await page.locator('#chat-input').fill('Черновик для истории');
+  await page.locator('.nav[data-nav=board]').click();
+  await page.locator('#desk-back').click();
+  await page.locator('#chat-input').waitFor();
+  assert.equal(await page.locator('#chat-input').inputValue(),'Черновик для истории');
+  await page.locator('#desk-forward').click();
+  await page.locator('.nav[data-nav=board].active').waitFor();
+  await page.evaluate(()=>document.dispatchEvent(new MouseEvent('mouseup',{button:3})));
+  await page.locator('#chat-input').waitFor();
+  assert.equal(await page.locator('#chat-input').inputValue(),'Черновик для истории');
   await page.locator('#chat-input').fill('Создай два независимых направления: инвентарь и настройки игры.');
   await page.locator('#send-message').click();
   await wait(async()=>{const state=await api('pipelineState',store.root);return state.works.length===2&&state.decisions.length===2;},'two independent specs');
@@ -30,6 +52,18 @@ const wait=async(fn,label)=>{const until=Date.now()+30000;while(Date.now()<until
   await page.locator('#chat-input').fill('Учти ещё одно уточнение в общем чате.');
   await page.locator('#send-message').click();
   await wait(async()=> (await api('pipelineState',store.root)).pendingMessages===1,'message while busy');
+  await page.locator('[data-all-requests]').waitFor();
+  assert.equal(await page.locator('.inline-requests form[data-decision]').count(),1);
+  const inline=page.locator('.inline-requests');
+  const draft=inline.locator('[data-answer-index]').first();
+  await draft.fill('Сохранить черновик');
+  await inline.locator(':scope > summary').click();
+
+  await page.evaluate(()=>render());
+  assert.equal(await inline.evaluate(el=>el.open),false);
+  await inline.locator(':scope > summary').click();
+  assert.equal(await draft.inputValue(),'Сохранить черновик');
+  await draft.fill('');
   const firstDecision=state.decisions.find(decision=>decision.workId===first.id);
   await page.locator('form[data-decision="'+firstDecision.id+'"]').getByRole('button',{name:'Утвердить план',exact:true}).click();
   atomic(control,{releaseSupervisor:true,question:true});
@@ -46,6 +80,14 @@ const wait=async(fn,label)=>{const until=Date.now()+30000;while(Date.now()<until
   const messages=JSON.parse(fs.readFileSync(historyFile,'utf8'));
   const older=Array.from({length:165},(_,index)=>({id:'history-'+index,role:index%2?'assistant':'user',text:index===0?'Полный старый ответ. '+('Контекст. '.repeat(4000)):'Историческое сообщение '+index,createdAt:'2026-01-01T00:00:00Z'}));
   atomic(historyFile,[...older,...messages]);
+  const pathPanel=page.locator('.desk-path').first();
+  await pathPanel.waitFor();
+  for(const zoom of [1,2]){
+    await pathPanel.evaluate((node,z)=>{node.style.zoom=z;node.style.maxWidth='224px';node.open=false;node.querySelector('summary').focus()},zoom);
+    await page.keyboard.press('Enter');
+    assert.ok(await pathPanel.evaluate(el=>el.open&&el.scrollWidth<=el.clientWidth+1),'keyboard and narrow path details '+zoom);
+    await pathPanel.evaluate(node=>{node.style.zoom='';node.style.maxWidth='';node.open=false});
+  }
   await page.locator('[data-worker="'+job.id+'"]').click();
   await page.locator('#worker-older').click();
   await wait(()=>page.locator('.worker-older-messages [data-worker-message]').count().then(count=>count>0),'older conversation page');
@@ -85,6 +127,13 @@ const wait=async(fn,label)=>{const until=Date.now()+30000;while(Date.now()<until
   app=await electron.launch({...launch,env});page=await app.firstWindow();
   await page.locator('#global-orchestrator-nav').waitFor();await page.locator('.nav[data-nav=home]').click();await page.locator('.project-card').click();
   const recovered=await page.evaluate(root=>window.desk.invoke('pipelineState',root),store.root);
+  await page.locator('.nav[data-nav=board]').click();
+  await page.locator('[data-task]').first().click();
+  await page.locator('#task-title').waitFor();
+  await page.keyboard.press('Alt+ArrowLeft');
+  await page.locator('#task-title').waitFor({state:'hidden'});
+  await page.keyboard.press('Alt+ArrowRight');
+  await page.locator('#task-title').waitFor();
   assert.equal(recovered.works.length,2);assert.equal(recovered.decisions.length,1);assert.equal(recovered.suspended,true);
   console.log('PIPELINE_SPEC_APPROVAL_MULTIWORK_INBOX_HISTORY_AUTOCONTINUE_OK');
  }finally{await app.close();}

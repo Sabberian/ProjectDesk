@@ -20,3 +20,11 @@ test('native controls fail closed and external MCP catalogs are disabled',()=>{
  assert.deepEqual(Object.keys(config.mcp_servers).sort(),['inherited','project_desk']);assert.deepEqual(config.mcp_servers.inherited,{enabled:false});assert.equal(project.env.PROJECT_DESK_ROLE,'worker:documentary');assert.equal(config.web_search,'disabled');
  const tools=require('../lib/role-tools.cjs').allowed('worker:documentary');assert.ok(tools.has('document_write'));for(const name of ['build_run','unity_project_open','spec_write','artifact_write','team_dispatch'])assert.equal(tools.has(name),false);
 });
+
+test('documentary authority has no source bridge or catalog even with forged environment capabilities',()=>{
+ const {sourceAllowed}=require('../lib/role-tools.cjs');
+ for(const action of ['sourceList','sourceRead','sourceConfigure','sourceRevoke'])
+  assert.throws(()=>authority.assertBridge(action),/полномочия/);
+ for(const name of ['source_list','source_read','source_configure','source_revoke'])
+  assert.equal(sourceAllowed('worker:documentary',name,{worker:true,admin:true}),false);
+});

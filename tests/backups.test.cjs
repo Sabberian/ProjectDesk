@@ -38,3 +38,41 @@ test('damaged summary metadata cannot break listing other valid backups',t=>{con
 test('worker backup records success, blocks simultaneous app writes and runs daily only once',async t=>{const {base,s,copies}=fixture(t);const {BackupService}=require('../lib/backup-service.cjs');const settings={backupRoot:copies};let saves=0;const service=new BackupService({settings:()=>settings,save:()=>{saves++;},defaultRoot:path.join(base,'default')});t.after(()=>service.close());const promise=service.create(s);assert.throws(()=>service.assertWritable(s.root),/копия/);const snapshot=await promise;assert.equal(b.verify(snapshot.path).files,snapshot.files);assert.doesNotThrow(()=>service.assertWritable(s.root));assert.equal(saves,1);assert.equal(await service.daily(s),null);settings.backupEnabled=false;assert.equal(await service.daily(s),null);});
 
 test('restoring a portable backup detaches original worktrees and pauses their queue',t=>{const {base,s,copies}=fixture(t),workerPath=s.resolve('.history/workspaces/original/w');fs.mkdirSync(workerPath,{recursive:true});fs.writeFileSync(path.join(workerPath,'keep.txt'),'original proposal');atomic(s.resolve('.orchestrator/workspaces.json'),{version:1,goals:[{workId:'work',path:workerPath,repo:workerPath}],proposals:[]});atomic(s.resolve('.orchestrator/state.json'),{version:1,enabled:true,maxAgents:3,jobs:[{id:'worker',status:'running',workspacePath:workerPath,workspaceBase:'base',workspaceWritePaths:['files/code']}]});const snapshot=s.createBackup(copies),restored=b.restore(snapshot.path,path.join(base,'restored')),r=new Store(restored.root),spaces=json(r.resolve('.orchestrator/workspaces.json')),queue=json(r.resolve('.orchestrator/state.json'));assert.deepEqual(spaces.goals,[]);assert.equal(queue.enabled,false);assert.equal(queue.jobs[0].status,'paused');assert.equal(queue.jobs[0].workspacePath,undefined);assert.equal(fs.readFileSync(path.join(workerPath,'keep.txt'),'utf8'),'original proposal');});
+
+test('wait for current backup is bounded, propagates failure and rechecks replacement',async t=>{
+ const {base,s,copies}=fixture(t),{BackupService}=require('../lib/backup-service.cjs');
+ const settings={},svc=new BackupService({settings:()=>settings,defaultRoot:copies,save(){}});
+ const run=svc.create(s);await svc.waitForCopy(s.root);await run;
+ assert.equal(svc.jobs.size,0);
+ const view={action:'create'};
+ svc.jobs.set(s.root,{view,promise:new Promise(()=>{})});
+ await assert.rejects(svc.waitForCopy(s.root,5),/не внесены/);
+ svc.jobs.set(s.root,{view,promise:Promise.reject(Error('disk error'))});
+ await assert.rejects(svc.waitForCopy(s.root),/disk error/);
+ svc.jobs.set(s.root,{view,promise:Promise.resolve()});
+ const wait=svc.waitForCopy(s.root);svc.jobs.set(s.root,{view,promise:new Promise(()=>{})});
+ await assert.rejects(wait,/резервная копия/);
+});
+
+test('extended format does not imply workspace inclusion',t=>{
+ const {base,s,copies}=fixture(t),limit={bytes:4*1024**3,files:{length:100000},directories:{length:100000}};
+ assert.equal(b.snapshotVersion(limit,false),1);
+ for(const delta of [{bytes:limit.bytes+1},{files:{length:100001}},{directories:{length:100001}}])assert.equal(b.snapshotVersion({...limit,...delta},false),2);
+ fs.mkdirSync(s.resolve('.history/workspaces'),{recursive:true});fs.writeFileSync(s.resolve('.history/workspaces/private'),'not included');
+ const first=s.createBackup(copies,'automatic'),second=s.createBackup(copies,'automatic',()=>{},{incremental:true});
+ assert.notEqual(first.path,second.path);assert.ok(second.reusedFiles>0);
+ const file=path.join(second.path,'snapshot.json');atomic(file,{...json(file),version:2});
+ assert.equal(b.verify(second.path).manifest.full,false);
+ const restored=b.restore(second.path,path.join(base,'restored'));assert.equal(fs.existsSync(path.join(restored.root,'.history/workspaces/private')),false);
+});
+test('failed daily operation backs off but manual recovery clears delay',async t=>{
+ const {s,copies}=fixture(t),settings={},svc=new (require('../lib/backup-service.cjs').BackupService)({settings:()=>settings,save:()=>{},defaultRoot:copies});
+ let tries=0;const real=svc.create.bind(svc);svc.create=()=>{tries++;throw Error('offline')};
+ await svc.daily(s);await svc.daily(s);assert.equal(tries,1);assert.equal(svc.state(s).error,'offline');
+ await real(s);assert.equal(svc.retryAfter.size,0);assert.equal(svc.state(s).error,null);
+});
+
+test('daily reserve includes other due projects and excludes current and fresh copies',()=>{
+ const {dailyReserve}=require('../lib/backup-service.cjs'),now=Date.now(),old={bytes:500,completedAt:new Date(now-90000000).toISOString()};
+ assert.equal(dailyReserve({projects:['a','b','c'].map(root=>({root})),backupLast:{a:old,b:old,c:{...old,completedAt:new Date(now).toISOString()}}},'a',now),4*1024**3+500);
+});

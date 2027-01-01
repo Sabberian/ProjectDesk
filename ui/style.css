@@ -30,3 +30,5 @@
 .composer-footer{margin-top:12px;gap:10px;flex-wrap:wrap}.composer-footer .chat-hint{flex:1;min-width:160px}.board{grid-template-columns:repeat(6,minmax(210px,1fr));overflow-x:auto}
 
 .update-checkpoint-option{display:flex;align-items:flex-start;gap:10px;margin:14px 0}.update-checkpoint-option input[type=checkbox]{width:18px;height:18px;margin:0;flex:0 0 18px;accent-color:var(--accent)}
+
+.startup-panel{padding:24px}

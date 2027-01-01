@@ -11,11 +11,11 @@ function harness(enabled,role='project',agents=new Map(),trace=createTrace({enab
  c.child={stdin:{writable:true,write:value=>wire.push(JSON.parse(value))}};c.consentTrace=enabled?trace.connection():null;
  const a={client:c,threadId:'active-thread',busy:true,stopRequested:false,consent:null};agents.set(root,a);
  fs.mkdirSync(path.resolve(__dirname,'../.work'),{recursive:true});const folder=fs.mkdtempSync(path.resolve(__dirname,'../.work/consent-engine-'));fixtures.push(folder);const persistent=new Store(path.join(folder,'project'));persistent.create('Consent fixture');let context;const pipeline=new Pipeline({store:()=>persistent,changed:()=>{},specHash:()=>null,deliver:(...args)=>context.deliverDecision(...args)});
- context=vm.createContext({c,a,root,agents,consent:require('../lib/agent-consent.cjs'),ownsConnection:require('../lib/agent-state.cjs').ownsConnection,id:randomUUID,s:{},store:()=>persistent,send:()=>{},updateActivity:()=>{},record:()=>{},message:()=>{},sessionInfo,questionScope:key=>({session:key}),sessionKey:()=>root,isCoordinator:r=>r==='coordinator',pipeline,handle:(name,fn)=>handlers.set(name,fn)});
+ context=vm.createContext({c,a,root,agents,require:require('node:module').createRequire(path.resolve(__dirname,'../engine.cjs')),consent:require('../lib/agent-consent.cjs'),ownsConnection:require('../lib/agent-state.cjs').ownsConnection,id:randomUUID,s:{},store:()=>persistent,send:()=>{},updateActivity:()=>{},record:()=>{},message:()=>{},sessionInfo,questionScope:key=>({session:key}),sessionKey:()=>root,isCoordinator:r=>r==='coordinator',pipeline,handle:(name,fn)=>handlers.set(name,fn)});
  vm.runInContext(section("  c.on('notification',m=>{","  c.on('disconnected'"),context);
  vm.runInContext(section("handle('consentAnswer'","\n"),context);
  vm.runInContext(section("handle('workerConsent'","\nasync function drainSupervisor"),context);
- vm.runInContext(section('function nativeDecisionAgent(','\nfunction captureDecisions'),context);
+ vm.runInContext(section('function permissionLink(','\nfunction captureDecisions'),context);
  vm.runInContext(section('function legacyAnswer(','\nasync function deliverDecision'),context);
  vm.runInContext(section('async function deliverDecision(','\nfunction pipelineSnapshot('),context);
  const answer=async(token,action='accept',options,content={allow:true})=>{

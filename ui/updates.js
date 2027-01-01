@@ -1,6 +1,6 @@
 (() => {
  const oldRender=render;
- let update=null,checking=false,fullCheckpoint=false;
+ let update=null,checking=false,fullCheckpoint=false,waitForIdle=true;
  window.desk.on('updateApplyFailed',data=>{error(Error(data.error));refreshState().catch(error);});
  const labels={budget:'Проверяем место для всех контрольных точек',importing:'Проверяем локальный пакет',checking:'Проверяем выпуск',download:'Готовим загрузку',downloading:'Загружаем установщик',backup:'Создаём полную копию',profile:'Копируем профиль',restore:'Восстанавливаем копии',verifying:'Сверяем контрольные суммы'};
  function timingHTML(timing){
@@ -23,6 +23,7 @@
      (data.local?'<p class="small muted">'+(data.local.nativeResources?'Проверим место для распакованного приложения и временных файлов установки.':'В старом пакете не указан размер распаковки: заранее проверить всё место для установки невозможно.')+'</p>':'')+
      (data.local?.dataCompatibility?'<p class="small muted">Совместимый пакет. Без полной копии откат меняет только версию приложения и сохраняет текущие данные проектов.</p>':'')+
      (data.local?.dataCompatibility&&!prepared&&!data.busy?'<label class="small update-checkpoint-option"><input id="updates-full-checkpoint" type="checkbox" '+(fullCheckpoint?'checked':'')+'> Сделать полные копии проектов для восстановления прежнего состояния</label>':'')+
+     (data.reservation?'<section role="status"><strong>Ожидаем завершения текущих работ</strong><p>'+esc(data.reservation.waiting.join(' · '))+'</p><button id="updates-release">Отменить ожидание</button></section>':data.supported&&!prepared&&!data.busy&&(data.local||data.available||rollback)?'<label class="small"><input type="checkbox" id="updates-reserve" '+(waitForIdle?'checked':'')+'> При подготовке дождаться текущих работ и отложить новые. После подтверждения и успешной установки продолжить только неизменённые ожидающие задания включённых очередей.</label>':'')+
      (progress?'<p role="status">'+esc(({checkpoint:'Проверяем резервную копию','source-scan':'Проверяем состав исходного проекта',source:'Сверяем исходный проект с копией'})[progress.detail]||labels[progress.phase]||'Подготовка')+(progress.project?' · '+esc(progress.project):'')+'</p>':'')+
      (progress?.total?'<progress aria-label="Ход подготовки обновления" max="'+progress.total+'" value="'+progress.done+'"></progress>':'')+
      (data.error||last?.error?'<p class="error-text">'+esc(data.error||last.error)+'</p>':'')+
@@ -39,12 +40,14 @@
      '<p class="small muted">Повторные контрольные точки могут совместно хранить неизменившиеся файлы. Содержимое проверяется по хешам; восстановленные проекты получают отдельные файлы.</p>'+
      (data.latest?.notes?'<details><summary>Описание выпуска</summary><pre class="runtime-diff">'+esc(data.latest.notes)+'</pre></details>':'');
    const bind=(id,method,arg)=>{const b=panel.querySelector('#'+id);if(!b)return;b.onclick=async()=>{b.disabled=true;try{await api(method,...(Array.isArray(arg)?arg:arg?[arg]:[]));await refreshState();}catch(e){error(e);await refreshState();}finally{b.disabled=false;}};};
+   const reserve=panel.querySelector('#updates-reserve');if(reserve)reserve.onchange=()=>{waitForIdle=reserve.checked;};
+   bind('updates-release','updateCancel',data.reservation?.id);
    bind('updates-check','updateCheck');
    bind('updates-import-local','updateImportLocal');
    const full=panel.querySelector('#updates-full-checkpoint');if(full)full.onchange=()=>{fullCheckpoint=full.checked;draw(panel);};
-   bind('updates-prepare-local','updateBegin',[fullCheckpoint?'local-full':'local',data.local?.version]);
-   bind('updates-prepare','updateBegin',['online',data.latest?.version]);
-   bind('updates-rollback','updateBegin',['rollback',rollback?.id]);
+   bind('updates-prepare-local','updateBegin',[fullCheckpoint?'local-full':'local',data.local?.version,waitForIdle]);
+   bind('updates-prepare','updateBegin',['online',data.latest?.version,waitForIdle]);
+   bind('updates-rollback','updateBegin',['rollback',rollback?.id,waitForIdle]);
    bind('updates-cancel','updateCancel',prepared?.id);
    const apply=panel.querySelector('#updates-install');
    if(apply)apply.onclick=async()=>{if(!confirm('Закрыть Project Desk и установить версию '+prepared.toVersion+'?'))return;apply.disabled=true;try{await api('updateStartApply',prepared.id);}catch(e){error(e);await refreshState();}};

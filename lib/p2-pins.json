@@ -1,0 +1,41 @@
+{
+  "mods": [
+    {
+      "slug": "lithostitched",
+      "project": "XaDC71GB",
+      "id": "sPmtDq1X",
+      "version": "1.8.0",
+      "url": "https://cdn.modrinth.com/data/XaDC71GB/versions/sPmtDq1X/lithostitched-1.8.0-neoforge-21.1.jar",
+      "filename": "lithostitched-1.8.0-neoforge-21.1.jar",
+      "size": 979783,
+      "sha512": "0ba80383039270dec739f669fe936d091b87027c350972c88085729333e73e723e0c722d734c0592c08ffd6c5a21c16099f2e54cf7cfbcbd3061f5e3cbd62cb4"
+    },
+    {
+      "slug": "curios",
+      "project": "vvuO3ImH",
+      "id": "KJsZIQrT",
+      "version": "9.6.0",
+      "url": "https://cdn.modrinth.com/data/vvuO3ImH/versions/KJsZIQrT/curios-neoforge-9.6.0%2B1.21.1.jar",
+      "filename": "curios-neoforge-9.6.0+1.21.1.jar",
+      "size": 411707,
+      "sha512": "1453d7c970f37b357967dbdad080ed107e90eea2b151e88a5e51b271a38ac72686d47a328fb8b3125cb8c6069130b72ac4b1c023f18ba5244f7550e4599bf8a4"
+    }
+  ],
+  "local": [
+    {
+      "filename": "thaumaturge-1.21.1-NeoForge-1.1.1.jar",
+      "sha256": "52587fe1f024a6af874174ff8a9c10d4b7c15328584eaa643c288fd3914d63df",
+      "bytes": 34016795
+    },
+    {
+      "filename": "thaumic-additions-community-edition-0.18.27-thaumaturge-1.0.12-1.1.2.jar",
+      "sha256": "53a94735c6a880297e3c6e9b421dc28f331b47166c24a697798159d46f9a20c9",
+      "bytes": 5923361
+    },
+    {
+      "filename": "thaumaturgictinkerer-1.21.1-1.1.0.jar",
+      "sha256": "6ac337321140364281a79bffc942f12b0e1b50daea2b5f81017dc1e1dfa66ace",
+      "bytes": 3125945
+    }
+  ]
+}

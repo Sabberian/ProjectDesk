@@ -224,3 +224,37 @@ dialog input, dialog textarea, dialog select { background: #1c1f21; }
 .task-planning .task-execution-fields > h3 { display: none; }
 .composer-current-model { color: #c1d2c7; margin-left: auto; padding-left: 12px; max-width: 58%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composer-settings > summary:has(.composer-current-model)::after { margin-left: 10px; }
+
+.desk-history {display:flex;gap:4px;flex:none;margin-right:10px}
+.desk-history button {min-width:30px;width:30px;padding:0;height:30px;font-size:18px}
+.desk-history button:disabled {opacity:.42}
+#ram-slider {width:100%;accent-color:var(--accent)}
+#ram-number {width:9em}
+
+.outgoing-row{display:flex;align-items:center;gap:8px;justify-content:space-between;font-size:13px;padding:5px 12px;overflow-wrap:anywhere}
+.outgoing-row button{flex:none}
+
+.queue-overview, .team-settings.desk-path {font-size:14px;line-height:1.45;color:#d8e1de;overflow-wrap:anywhere;min-width:0}
+.queue-overview {display:grid;gap:4px;padding:8px 0}
+.queue-overview strong {color:#b4eace}
+.team-settings.desk-path {margin-top:4px}
+.team-settings.desk-path > summary {font-size:14px;cursor:pointer;color:#d8e1de}
+.team-settings.desk-path > summary:focus-visible {outline:2px solid #b4eace;outline-offset:-2px}
+.team-settings.desk-path p {margin:6px 0 12px}
+
+/* Keep the keyboard focus outline clear of the message label. */
+.composer > label + textarea {margin-top:7px}
+@media (max-width: 840px) {
+  .chat-content:has(.orchestration-workspace) {padding:12px;overflow:auto}
+  .orchestration-workspace {grid-template-columns:minmax(0,1fr);height:auto;gap:16px}
+  .orchestration-main {height:max(560px,calc(100vh - 92px))}
+  .orchestration-tabs {flex-wrap:wrap;flex-shrink:0;min-height:auto;padding-bottom:8px}
+  .team-rail {border-left:0;border-top:1px solid var(--line);padding:12px 0}
+  .worker-pane .composer-footer .small {max-width:100%}
+  .topbar {padding:0 10px;gap:6px}
+  .breadcrumbs {min-width:0;overflow:hidden;white-space:nowrap}
+}
+
+.team-rail #monitor-mode {display:block;width:100%;margin:6px 0}
+.monitor-row {padding:10px 0;border-top:1px solid var(--line);font-size:13px}
+.monitor-row button {margin:6px 0 0}

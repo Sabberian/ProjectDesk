@@ -81,10 +81,19 @@ test('updater verifies downloads, rejects changed data and prepares rollback int
  const progress=[];assert.equal(verifyCurrent(job,value=>progress.push(value)).verified,true);assert.ok(progress.some(p=>p.phase==='verifying'&&p.done===p.total&&p.total>0));
  let launchedPlan;
  updater.launch=async(_script,plan)=>{launchedPlan=JSON.parse(fs.readFileSync(plan));return 12345;};
+ for(const openAt of [1,2]){
+  let checks=0;
+  updater.hasDesktop=()=>++checks>=openAt;
+  await assert.rejects(updater.apply(id,[42],{background:true}),/Окно Project Desk/);
+  assert.equal(launchedPlan,undefined);
+  assert.equal(updater.readJob(id).state,'prepared');
+ }
+ updater.hasDesktop=()=>false;
  await updater.apply(id,[42],{background:true});
  assert.equal(launchedPlan.restartMode,'service');assert.deepEqual(launchedPlan.waitPids,[42]);
  assert.equal(JSON.parse(fs.readFileSync(path.join(home,'updates/jobs',id+'.json.go'))).pid,12345);
  updater.save({...updater.readJob(id),state:'prepared'});
+ updater.hasDesktop=()=>true;
  await updater.apply(id,[42,43]);assert.equal(launchedPlan.restartMode,'desktop');
  updater.save({...updater.readJob(id),state:'prepared'});
  updater.error='stale failure';

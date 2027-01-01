@@ -4,12 +4,13 @@
  let portfolio=null,portfolioSignature='',archive=null,selectedChat=null,chatPage=null,offset=0,query='',loading=false;
  const central=()=>state.project?.root===state.coordinator?.root;
  const projectStatus=p=>p.closedAt?'Закрыт':p.error?'Ошибка':p.runtime?.status==='working'?'Работает':p.pipeline?.decisions.length?'Нужно решение':'Ожидает';
- async function loadPortfolio(){if(loading||!state.coordinator||document.hidden||!central()||state.page!=='chat')return;loading=true;try{const next=await api('portfolioState');
+ let nextPortfolioPoll=0;
+ async function loadPortfolio(){if(loading||!state.coordinator||document.hidden||!central()||state.page!=='chat')return;loading=true;const started=Date.now();try{const next=await api('portfolioState');
   const onPortfolio=central()&&state.page==='chat';
   const signature=JSON.stringify([next.requests.length,onPortfolio&&next.projects.map(p=>
-    [p.id,p.name,projectStatus(p),p.activity,p.pipeline?.works,p.team?.jobs.filter(j=>['running','starting'].includes(j.status)).length])]);
+    [p.id,p.name,p.priority,projectStatus(p),p.activity,p.pipeline?.works,p.team?.jobs.filter(j=>['running','starting'].includes(j.status)).length])]);
   portfolio=next;
-  if(signature!==portfolioSignature&&!$('#modal').open){portfolioSignature=signature;requestLiveRender();}}catch(e){error(e);}finally{loading=false;}}
+  if(signature!==portfolioSignature&&!$('#modal').open){portfolioSignature=signature;requestLiveRender();}}catch(e){error(e);}finally{nextPortfolioPoll=Date.now()+Math.min(15000,Date.now()-started);loading=false;}}
  function openProject(id){const p=state.projects.find(p=>p.id===id);if(p)navigate('chat',p).catch(error);}
  content=function(){
   if(state.page!=='codex-archive')return baseContent();
@@ -34,8 +35,8 @@
     const toggle=$('#team-visibility');if(toggle)toggle.textContent='Проекты';
     const title=$('#orchestrator-tab');if(title)title.textContent='Общий оркестратор';
     const note=$('.orchestration-tabs .muted');if(note)note.textContent='Все проекты · единый диалог';
-    const rail=$('.team-rail');if(rail){rail.setAttribute('aria-label','Проектные супервизоры');rail.innerHTML='<div class="team-title"><div><h2>Проекты</h2><p class="small muted">Супервизоры и исполнители</p></div></div>'+(portfolio?portfolio.projects.map(p=>'<div class="portfolio-project"><button class="team-worker" data-portfolio-project="'+esc(p.id)+'"><span class="team-worker-top"><strong>'+esc(p.name)+'</strong><span>'+esc(projectStatus(p))+'</span></span><span class="worker-task">'+esc(p.activity||p.pipeline?.works.filter(w=>!['done','superseded'].includes(w.status)).map(w=>w.title).join(' · ')||'Открыть чат супервизора')+'</span><small>'+((p.team?.jobs||[]).filter(j=>['running','starting'].includes(j.status)).length)+' исполнителей работают · '+esc({1:'Низкий',2:'Обычный',3:'Высокий',4:'Срочный'}[p.priority]||'Обычный')+' приоритет</small></button><button class="secondary portfolio-lifecycle" data-project-lifecycle="'+esc(p.id)+'">'+(p.closedAt?'Вернуть проект':'Закрыть проект')+'</button></div>').join(''):'<p role="status">Читаем проекты…</p>');rail.querySelectorAll('[data-portfolio-project]').forEach(b=>b.onclick=()=>openProject(b.dataset.portfolioProject));}
-    const input=$('#chat-input');if(input)input.placeholder='Поставь задачи для game, test и других проектов…';
+    const rail=$('.team-rail');if(rail){rail.setAttribute('aria-label','Проектные супервизоры');rail.innerHTML='<div class="team-title"><div><h2>Проекты</h2><p class="small muted">Супервизоры и исполнители</p></div></div>'+(portfolio?portfolio.projects.map(p=>'<div class="portfolio-project"><button class="team-worker" data-portfolio-project="'+esc(p.id)+'"><span class="team-worker-top"><strong>'+esc(p.name)+'</strong><span>'+esc(projectStatus(p))+'</span></span><span class="worker-task">'+esc(p.activity||p.pipeline?.works.filter(w=>!['done','superseded'].includes(w.status)).map(w=>w.title).join(' · ')||'Открыть чат супервизора')+'</span><small>В работе · '+((p.team?.jobs||[]).filter(j=>['running','starting'].includes(j.status)).length)+'   /   '+esc({1:'Низкий',2:'Обычный',3:'Высокий',4:'Срочный'}[p.priority]||'Обычный')+' приоритет</small></button><button class="secondary portfolio-lifecycle" aria-label="'+(p.closedAt?'Вернуть проект ':'Закрыть проект ')+esc(p.name)+'" data-project-lifecycle="'+esc(p.id)+'">'+(p.closedAt?'Вернуть проект':'Закрыть проект')+'</button></div>').join('')||'<p class="muted">Пока нет проектов. Добавьте первый в разделе «Все проекты».</p>':'<p role="status">Читаем проекты…</p>');rail.querySelectorAll('[data-portfolio-project]').forEach(b=>b.onclick=()=>openProject(b.dataset.portfolioProject));}
+    const input=$('#chat-input');if(input)input.placeholder='Опиши задачу и укажи проекты…';
     const empty=$('.chat-welcome p');if(empty)empty.textContent='Управляй несколькими проектами в одном разговоре. Супервизоры ведут работу, а вопросы собираются здесь.';
    }
   }else if(state.project?.closedAt||state.projects.find(p=>p.root===state.project?.root)?.closedAt){
@@ -51,5 +52,5 @@
    $('#archive-prev')?.addEventListener('click',()=>readChat(selectedChat,Math.max(0,offset-40)).catch(error));$('#archive-next')?.addEventListener('click',()=>readChat(selectedChat,chatPage.next).catch(error));
   }
  };
- setInterval(loadPortfolio,2500);
+ setInterval(()=>{if(Date.now()>=nextPortfolioPoll)loadPortfolio();},2500);
 })();

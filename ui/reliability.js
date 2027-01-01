@@ -1,13 +1,21 @@
 (()=>{
   state.backups={copies:[],enabled:true,folder:'',job:null};const checks=new Map();let lastPaint=0;
   const baseContent=content,baseBind=bind,baseRender=render,baseNavigate=navigate;
-  const phases={copy:'Копируем файлы',verify:'Проверяем контрольные суммы',restore:'Восстанавливаем проект',cleanupPlan:'Считаем объём копий',cleanupVerify:'Проверяем копии перед очисткой',cleanup:'Удаляем старые автоматические копии'};
-  const size=n=>n<1024?`${n} Б`:n<1024**2?`${(n/1024).toFixed(1)} КБ`:`${(n/1024**2).toFixed(1)} МБ`;
+  const phases={storage:'Анализ хранилища',optimize:'Объединяем дубликаты',estimate:'Оцениваем размер',compare:'Сравниваем с предыдущей копией',copy:'Копируем файлы',verify:'Проверяем контрольные суммы',restore:'Восстанавливаем проект',cleanupPlan:'Считаем объём копий',cleanupVerify:'Проверяем копии перед очисткой',cleanup:'Удаляем старые автоматические копии'};
+  const size=n=>n>=1024**3?(n/1024**3).toFixed(2)+' ГиБ':n<1024?`${n} Б`:n<1024**2?`${(n/1024).toFixed(1)} КБ`:`${(n/1024**2).toFixed(1)} МБ`;
   navigate=async function(page,project=state.project,request){if(page==='backups'&&project){const result=await api('backupState',project.root);if(request!==undefined&&request!==navigationVersion)return;state.backups=result;}await baseNavigate(page,project,request);};
   content=function(){if(state.page!=='backups')return baseContent();const b=state.backups,busy=!!b.job;
     return heading('Резервные копии','Проверяем файлы по контрольным суммам. Восстановление создаёт отдельный проект.',`<button class="secondary" id="restore-backup-folder" ${busy?'disabled':''}>Восстановить из папки</button><button class="primary" id="create-backup" ${busy?'disabled':''}>Создать копию</button><button class="secondary" id="create-full-backup" ${busy?'disabled':''}>Полная копия</button>`)+
       `<section class="setting-box backup-settings"><label class="setting-row"><div><h3>Автоматическая копия раз в сутки</h3><p>Создаётся при открытом приложении, когда агент и сборки не работают, либо перед следующим поручением.</p></div><input type="checkbox" id="auto-backup" ${b.enabled?'checked':''}></label><div class="setting-row"><div><label>Папка копий</label><p class="path-code">${esc(b.folder)}</p></div><button class="secondary" id="backup-folder" ${busy?'disabled':''}>Изменить папку</button></div><p class="small muted">Это локальные копии. Можно выбрать другой диск или папку, которую ты резервируешь отдельно.</p></section>`+
-      `${busy?`<section class="setting-box backup-progress" role="status"><strong>${phases[b.job.phase]||'Подготовка'}</strong><p class="muted">${b.job.total?`${b.job.done} из ${b.job.total} файлов`:'Определяем состав проекта…'}</p><progress max="${b.job.total||1}" value="${b.job.done||0}"></progress></section>`:''}${b.error?`<p class="error-text">${esc(b.error)}</p>`:''}`+
+      `${busy?`<section class="setting-box backup-progress" role="status"><strong>${phases[b.job.phase]||'Подготовка'}</strong><p class="muted">${b.job.total?`${b.job.done} из ${b.job.total} файлов`:'Определяем состав проекта…'}</p>${b.job.logicalBytes!=null?'<p>Объём проекта '+size(b.job.logicalBytes)+(b.job.plannedBytes!=null?' · новых данных '+size(b.job.plannedBytes)+' · свободно до копирования '+size(b.job.availableBytes)+' · резерв '+size(b.job.reserveBytes):'')+'</p>':''}<progress max="${b.job.total||1}" value="${b.job.done||0}"></progress></section>`:''}${b.error?`<p class="error-text">${esc(b.error)}</p>`:''}`+
+      `<section class="setting-box"><h3>Хранилище проекта</h3>
+      <p class="small muted">Анализ различает отдельные файлы и ссылки. Оптимизация сохраняет все снимки. Общие данные могут повредиться сразу в нескольких снимках, поэтому сохраняйте независимую копию на другом носителе.</p>
+      <div class="setting-row"><label>Лимит данных автоматического копирования, ГиБ (0 — без лимита) <input id="storage-limit" type="number" min="0" max="65536" step="1" value="${b.policy?.limit||0}"></label>
+      <button class="secondary" id="storage-save" ${busy?'disabled':''}>Сохранить</button></div>
+      <label class="setting-row"><span>Удалять старые автоматические снимки после успешного копирования. Хранить 7 дневных, 4 недельных и 3 месячных. Сохранять все ручные и точки отката.</span><input type="checkbox" id="storage-rotate" ${b.policy?.rotate?'checked':''}></label>
+      <label class="setting-row"><span>Архивировать чистые рабочие копии принятых задач после проверенного полного снимка</span><input type="checkbox" id="storage-work" ${b.policy?.work?'checked':''}></label>
+      <p id="storage-summary" role="status">${esc(b.analysis||'')}</p><button id="storage-analyze" class="secondary" ${busy?'disabled':''}>Рассчитать объём</button>
+      <button class="secondary" id="storage-apply" ${busy||!b.ticket?'disabled':''}>Оптимизировать хранилище</button></section>`+
       `<section class="setting-box"><div class="setting-row"><div><h3>Хранение копий</h3><p>${b.copies.length} распознанных копий · ${size(b.copies.reduce((n,c)=>n+(c.bytes||0),0))} данных</p><p class="small muted">Очистка старых автоматических копий с предпросмотром. Ручные копии сохраняются.</p></div><button class="secondary" id="cleanup-backups" ${busy||!b.copies.some(c=>c.reason==='automatic')?'disabled':''}>Подготовить очистку</button></div></section>`+
       `<h2>Копии этого проекта</h2>${b.copies.map((c,i)=>`<article class="setting-box backup-copy"><div class="setting-row"><h3>${new Date(c.createdAt).toLocaleString('ru-RU')}</h3><span class="badge">${c.full?'Полная · с рабочими копиями':c.reason==='automatic'?'Автоматическая':'Вручную'}</span></div><p class="small muted">${c.files} файлов · ${size(c.bytes||0)}</p><p class="small muted">${esc(c.name)}</p><div class="toolbar"><button class="secondary" data-verify-backup="${i}" ${busy?'disabled':''}>Проверить</button><button data-restore-backup="${i}" ${busy?'disabled':''}>Восстановить как новый проект</button></div>${checks.has(c.path)?`<p class="saved-label">Проверено: ${new Date(checks.get(c.path)).toLocaleString('ru-RU')}</p>`:''}</article>`).join('')||'<div class="empty"><h2>Первая копия ещё не создана</h2><p>Создай её сейчас или оставь автоматическое копирование включённым.</p></div>'}`;
   };
@@ -24,6 +32,27 @@
   }
   async function restoreCopy(p){const result=await api('backupRestore',state.project.root,p);if(result){await refresh();await navigate('overview',result);toast('Копия восстановлена как отдельный проект. Оригинал сохранён.');}}
   bind=function(){baseBind();
+    on('#storage-save','click',async()=>{
+      const limit=$('#storage-limit');if(!limit.reportValidity())return;
+      try{state.backups.policy=await api('backupPolicy',state.project.root,{limit:limit.valueAsNumber,rotate:$('#storage-rotate').checked,work:$('#storage-work').checked});$('#storage-summary').textContent='Настройки сохранены.';}catch(e){error(e);}
+    });
+    const inspect=async apply=>{
+      const root=state.project.root,ticket=apply?state.backups.ticket:null;
+      if(apply&&!ticket)return;
+      $('#storage-apply').disabled=true;$('#storage-analyze').disabled=true;
+      try{
+        const r=await api('backupStorage',root,ticket);
+        if(state.project?.root!==root)return;
+        await reload(root);
+        if(state.project?.root!==root)return;
+        const b=state.backups;
+        b.analysis=apply?'Объединено файлов: '+r.replaced+' · данных '+size(r.bytes):
+          'Объём снимков '+size(r.logical)+' · уникальные физические файлы '+size(r.unique)+' · из них сборки '+size(r.builds)+' и доказательства '+size(r.evidence)+' · можно объединить '+size(r.savings)+'. Без метаданных и округления до кластеров.';
+        b.ticket=!apply&&r.duplicates?r.token:null;render();
+      }catch(e){await reload(root);error(e);}
+    };
+    on('#storage-analyze','click',()=>inspect(false));
+    on('#storage-apply','click',()=>inspect(true));
     on('#cleanup-backups','click',cleanupDialog);
     on('#auto-backup','change',async e=>{state.backups.enabled=await api('backupEnabled',e.target.checked);});
     on('#backup-folder','click',async()=>{await api('backupFolder');await reload();});

@@ -122,7 +122,7 @@
     if(current()){const crumb=$('.breadcrumbs strong');if(crumb)crumb.textContent='Рабочий день';bindDay();}
     if(primary()){
       const entry=document.createElement('button');entry.id='day-chat-entry';entry.type='button';
-      entry.innerHTML='<span class="day-entry-icon" aria-hidden="true">◷</span><span><strong>Рабочий день</strong><small>'+esc(day?day.suggestions.length+' к планированию · '+day.requests.length+' решений':'План, решения и итоги')+'</small></span><span aria-hidden="true">›</span>';
+      entry.innerHTML='<span class="day-entry-icon" aria-hidden="true">◷</span><span><strong>Рабочий день</strong><small>'+esc(day?'К планированию · '+day.suggestions.length+'   /   Решения · '+day.requests.length:'План, решения и итоги')+'</small></span><span aria-hidden="true">›</span>';
       entry.onclick=()=>navigate('day',state.coordinator).catch(error);
       const top=$('.orchestration-tabs');if(top)top.after(entry);
     }

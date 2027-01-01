@@ -28,8 +28,29 @@ try{
  await wait(async()=>(await api('pipelineState',root)).decisions.some(d=>d.id.startsWith('close-project-')),'close request');
  const close=(await api('pipelineState',root)).decisions.find(d=>d.id.startsWith('close-project-'));await page.locator('form[data-decision="'+close.id+'"]').getByRole('button',{name:'Закрыть проект',exact:true}).click();
  await wait(async()=>(await api('projects')).find(p=>p.name==='game').closedAt,'project archived');assert.ok(fs.existsSync(path.join(projects[0].root,'project.json')));
+ const archivedRoot=projects[0].root;
+ const archivedQueue=await api('teamState',archivedRoot);
+ await api('runtimeConfigure',archivedRoot,{autoAgents:false});
+ await api('runtimeConfigure',archivedRoot,{autoAgents:true});
+ await assert.rejects(api('runtimeConfigure',archivedRoot,{autoAgents:true,enabled:true}),/режим/);
+ const savedQueue=await api('teamState',archivedRoot);
+ assert.equal(savedQueue.autoAgents,true);assert.equal(savedQueue.enabled,false);
+ assert.equal(savedQueue.startHold,archivedQueue.startHold);
+ await assert.rejects(api('teamConfigure',archivedRoot,{enabled:true}),/открытому/);
  await assert.rejects(api('chat',projects[0].root,'не запускай'),/закрыт/);
- await api('projectReopen',projects[0].root);await page.evaluate(()=>refresh());assert.equal((await api('projects')).find(p=>p.name==='game').closedAt,null);
+ for(const [op,label] of [['reopen','Вернуть проект'],['create','Создать проект'],['remove','Убрать из списка']]){
+   await wait(async()=>!(await api('snapshot',root)).runtime?.status?.match(/working|starting/),'coordinator ready');
+   await api('chat',root,'Lifecycle-'+op);
+   let d;
+   await wait(async()=>!!(d=(await api('pipelineState',root)).decisions.find(x=>x.id.startsWith(op+'-project-'))),'confirm '+op);
+   assert.ok(d.context.includes('Check lifecycle'));
+   const registered=async()=>!!(await api('projects')).find(p=>p.name==='Trial');
+   assert.equal(await registered(),op==='remove');
+   await api('decisionAnswer',root,d.id,{action:'answer',answers:{answer:label}});
+   assert.equal(await registered(),op==='create');
+ }
+ assert.ok(fs.existsSync(path.join(profile,'Trial','project.json')));
+ await page.evaluate(()=>refresh());assert.equal((await api('projects')).find(p=>p.name==='game').closedAt,null);
  await page.locator('.project-nav[data-project="'+projects[0].id+'"]').click();await page.locator('.nav[data-nav=chat]').click();await page.locator('#chat-input').waitFor();
  await page.locator('#global-orchestrator-nav').click();await page.screenshot({path:path.join(work,'portfolio-global-chat.png')});
  await page.locator('#requests-nav').click();await page.screenshot({path:path.join(work,'portfolio-requests.png')});

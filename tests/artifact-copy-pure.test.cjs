@@ -18,13 +18,14 @@ test('scope uses component boundaries and Windows case comparison',()=>{
 });
 test('request limits and mandatory source identity',()=>{
   const a=args();assert.doesNotThrow(()=>validate(a,a));
-  for(const patch of [{expectedSize:-1},{expectedSize:26214401},{expectedSize:0.5},
+  for(const patch of [{expectedSize:-1},{expectedSize:134217729},{expectedSize:0.5},
     {expectedSourceHash:'A'.repeat(64)},{expectedHash:undefined},{path:'FILES/in/a'},
     {path:'files/IN/A'},{workId:'forged'},{expectedSize:'0'}]){
     const b={...a,...patch};assert.throws(()=>validate(b,b));
   }
   for(const k of Object.keys(a)){const b={...a};delete b[k];assert.throws(()=>validate(b,b));}
   assert.throws(()=>validate(a,{...a,padding:'x'.repeat(8192)}));
-  assert.doesNotThrow(()=>validate({...a,expectedSize:26214400},a));
+  for(const expectedSize of [26214400,26214401,34016795,134217728])
+    assert.doesNotThrow(()=>validate({...a,expectedSize},a));
   assert.doesNotThrow(()=>validate({...a,expectedHash:H},a));
 });

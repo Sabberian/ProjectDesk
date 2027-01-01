@@ -74,6 +74,7 @@ readline.createInterface({input:process.stdin}).on('line',async line=>{
    case 'config/read':respond({config:{mcp_servers:{}}});break;
    case 'model/list':respond({data:[{model:'fixture',displayName:'Test Codex',isDefault:true,defaultReasoningEffort:'medium',supportedReasoningEfforts:[{reasoningEffort:'medium'}],serviceTiers:[]}],nextCursor:null});break;
    case 'thread/start':case 'thread/resume':
+    if(message.method==='thread/resume'&&p.excludeTurns!==true)throw Error('Resume must exclude historical turns');
     thread=p.threadId||randomUUID();reviewId=p.developerInstructions.match(/reviewId=([a-f0-9-]{36})/)?.[1];taskId=p.developerInstructions.match(/Твоя задача: ([a-f0-9-]{36})/)?.[1];config=p.config.mcp_servers.project_desk;respond({thread:{id:thread}});break;
    case 'turn/start':
     turn=randomUUID();asked=false;answerSeen=false;respond({turn:{id:turn}});

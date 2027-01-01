@@ -115,3 +115,7 @@ Project Desk is designed for one user on one Windows PC. The per-user background
 See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 A license for Project Desk itself has not been selected. Bundled third-party components retain their own licenses.
+
+### Optional P2 integration
+
+The public source omits workstation-specific paths. Before building a local version with the optional P2 owner tool, replace the two markers in both `lib/p2-channel.cjs` and `lib/p2_host.py` with trusted build-time values using forward slashes. `@ASSET_PIPELINE@` is the absolute directory containing the serial workload gate. `@P2_PROJECT_RELATIVE@` is the project directory relative to the owner's home. Leave them unset to keep this integration inactive. The Windows 3.0.103 installer was built with those paths configured locally. Neither this integration nor the release contains a project workspace.

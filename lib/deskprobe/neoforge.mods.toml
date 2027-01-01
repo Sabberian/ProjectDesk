@@ -1,0 +1,7 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="All Rights Reserved"
+[[mods]]
+modId="deskprobe"
+version="1.0.0"
+displayName="Project Desk disposable client probe"

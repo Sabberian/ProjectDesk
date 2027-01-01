@@ -1,0 +1,37 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path'),test=require('node:test'),assert=require('node:assert/strict');
+const {stage}=require('../lib/profile-stage.cjs');
+test('low space never publishes, cached JAR and local world remain independent across profiles',t=>{
+ const root=fs.mkdtempSync(path.resolve('.work/profiles-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const options={cache:path.join(root,'cache'),source:path.join(root,'a'),output:path.join(root,'b')};
+ const {cache,source,output}=options;
+ fs.mkdirSync(cache);for(const d of ['.minecraft/mods','.minecraft/saves/test/region'])fs.mkdirSync(path.join(source,d),{recursive:true});
+ const jar='.minecraft/mods/lib.jar',save='.minecraft/saves/test/region/r.0.0.mca';
+ fs.writeFileSync(path.join(source,jar),'library');fs.writeFileSync(path.join(source,save),'original');
+ const info=stage(options);assert.equal(info.worldFiles,1);assert.equal(info.newJars,1);
+ options.expected=info.pin;
+ assert.throws(()=>stage(options,{statfs:()=>({bavail:1n,bsize:1n})}),/Недостаточно/);
+ assert.equal(fs.existsSync(output),false);assert.equal(fs.readdirSync(cache).length,0);
+ assert.ok(stage(options).published);assert.throws(()=>stage(options));
+ fs.writeFileSync(path.join(output,save),'mutated');fs.writeFileSync(path.join(output,jar),'altered');
+ options.output=path.join(root,'c');assert.equal(stage(options).reused,1);
+ assert.equal(fs.readFileSync(path.join(options.output,save),'utf8'),'original');
+ assert.equal(fs.readFileSync(path.join(options.output,jar),'utf8'),'library');
+ assert.equal(fs.readFileSync(path.join(source,save),'utf8'),'original');
+ fs.writeFileSync(path.join(cache,fs.readdirSync(cache)[0]),'bad');
+ options.output=path.join(root,'d');assert.throws(()=>stage(options),/кэш/);assert.equal(fs.existsSync(options.output),false);
+ assert.throws(()=>stage({...options,cache:source}),/пересекаются/);
+});
+test('legacy hardlinked JAR becomes a private file, linked save is refused',t=>{
+ const root=fs.mkdtempSync(path.resolve('.work/pinned-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const source=path.join(root,'stage'),cache=path.join(root,'cache'),output=path.join(root,'copy');
+ fs.mkdirSync(cache);fs.mkdirSync(path.join(source,'mods'),{recursive:true});
+ const orig=path.join(root,'a.jar');fs.writeFileSync(orig,'bytes');
+ fs.linkSync(orig,path.join(source,'mods/a.jar'));
+ assert.throws(()=>require('../lib/profile-stage.cjs').list(source));
+ const expected=stage({source,cache,output}).pin;
+ stage({source,cache,output,expected});fs.writeFileSync(orig,'changed');
+ assert.equal(fs.readFileSync(path.join(output,'mods/a.jar'),'utf8'),'bytes');
+ fs.mkdirSync(path.join(source,'saves'));fs.linkSync(orig,path.join(source,'saves/data'));
+ assert.throws(()=>stage({source,cache,output:path.join(root,'copy2')}));
+});

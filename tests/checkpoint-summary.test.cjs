@@ -7,3 +7,19 @@ test('checkpoint overview does not parse historical task bodies on repeated refr
  const summary=store.latestCheckpoint();assert.equal(summary.nextStep,'Continue accepted work');assert.equal(summary.tasks,undefined);assert.ok(maximum<2000,'overview must use SQL projections instead of full checkpoint JSON');
  t.mock.restoreAll();const changed=store.resolve('checkpoints/cp19.json');fs.writeFileSync(changed,JSON.stringify({id:'cp19',summary:'Externally changed',nextStep:'New next step'}));assert.equal(store.latestCheckpoint().summary,'Externally changed');
 });
+
+test('chat skips checkpoint and document enumeration without losing requests, tasks or message paging', t=>{
+ const root=fs.mkdtempSync(path.resolve(__dirname,'../.work/chat-start-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const s=new Store(root);s.create('Start');
+ s.saveTask({title:'Expected task'});
+ atomic(s.resolve('.requests/one.json'),{id:'one',status:'pending'});
+ atomic(s.resolve('chats/messages.json'),Array.from({length:53},(_,i)=>({id:String(i),role:'user',text:String(i)})));
+ atomic(s.resolve('checkpoints/start.json'),{id:'start',summary:'saved',nextStep:'Continue'});
+ const full=s.snapshot({chatLimit:40});
+ for(const k of ['documents','latestCheckpoint'])t.mock.method(s,k,()=>{throw Error('unnecessary '+k)});
+ const chat=s.snapshot({chatLimit:40,chatOnly:true});
+ assert.deepEqual(chat,{...full,documents:[],checkpoint:null});
+ assert.equal(chat.chatHistory.total,53);assert.equal(chat.requests.length,1);
+ assert.equal(s.chatPage({limit:40,beforeId:chat.chatHistory.nextBeforeId}).entries.length,13);
+ t.mock.restoreAll();assert.equal(s.snapshot().checkpoint.nextStep,'Continue');
+});

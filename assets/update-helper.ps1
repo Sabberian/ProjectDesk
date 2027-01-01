@@ -149,6 +149,7 @@ try {
   $env:PROJECT_DESK_USER_DATA = $dataRoot
   Remove-Item Env:ELECTRON_RUN_AS_NODE,Env:NODE_OPTIONS,Env:PROJECT_DESK_TEST_IN_PROCESS,Env:PROJECT_DESK_TEST_MODE,Env:PROJECT_DESK_TEST_FIXTURE -ErrorAction SilentlyContinue
   Write-Output 'Installer finished; starting Project Desk'
+  if ($job.resumeQueues) { $env:PROJECT_DESK_QUEUE_LAUNCH = $job.id + ':' + $job.launchNonce }
   if ($job.restartMode -eq 'service') {
     Start-Process -FilePath $job.appExe -ArgumentList '--service' -WorkingDirectory ([IO.Path]::GetDirectoryName($job.appExe)) -WindowStyle Hidden | Out-Null
   } else {

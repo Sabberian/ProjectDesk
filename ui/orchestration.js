@@ -3,10 +3,27 @@
   const originalRender = render;
   const originalTaskDialog = taskDialog;
   const teams = new ViewCache(3), workers = new ViewCache(3), selections = new Map(), drafts = new Map();
-  const labels = { queued: 'В очереди', starting: 'Запускается', running: 'Работает', waiting: 'Нужен ответ', paused: 'Приостановлен', done: 'Готово', failed: 'Ошибка', cancelling: 'Проверяется отмена', cancelled: 'Отменён' };
+  const labels = { planned:'В плане', active:'Назначена', waiting_user:'Нужно решение', queued: 'В очереди', starting: 'Запускается', running: 'Работает', waiting: 'Ожидание', paused: 'Приостановлен', done: 'Готово', failed: 'Ошибка', cancelling: 'Проверяется отмена', cancelled: 'Отменён' };
   let loading = false;
   let lastView = '';
 
+  function monitorHTML(m) {
+    if(!m)return '';
+    const options=[['local','Только локально'],['economy','Экономный · 60 мин'],['balanced','Обычный · 30 мин'],['enhanced','Усиленный · 15 мин']];
+    return '<details class="team-settings desk-path" data-ui-detail="monitor"><summary>Контроль работы · '+(m.recent.filter(x=>!x.vote).length||'нет новых сигналов')+'</summary>'+
+      '<label for="monitor-mode">Проверка прогресса</label><select id="monitor-mode">'+options.map(([id,text])=>'<option value="'+id+'" '+(id===m.mode?'selected':'')+'>'+text+'</option>').join('')+'</select>'+
+      '<p>Локально каждые 30 секунд. Сводка входит в обычный запрос агента. После 10 закрытий отдельный аналитик запускается при наличии бюджета, кроме локального режима. Интервал действует для долгой работы, ошибки проверяются раньше.</p>'+
+      '<p>С начала суток UTC · '+(m.total?'учтено '+m.total+' токенов':'нет данных о расходе')+'. Сводки и анализ · '+m.spent+' (включая резерв, цель до 5%).</p>'+
+      (m.live?'<p>Независимые проверки · '+m.live.count+' · токенов '+m.live.tokens+(m.live.hold?' · до следующего дня приостановлены':'')+'</p>':'')+
+      '<strong>Разбор каждых 10 задач</strong><p>'+esc(m.batch.state)+' · в очереди '+m.batch.queued+' · разобрано пакетов '+m.batch.count+' · токенов аналитика '+m.batch.tokens+'</p>'+
+      (m.batch.permit?'<button type="button" data-permit-analysis="'+esc(m.batch.permit)+'">Разрешить один разбор сверх дневного бюджета на 30 минут</button>':'')+
+      (m.batch.result?'<p>'+esc(m.batch.result)+'</p>':'')+
+      (m.batch.rule?'<p>'+esc(m.batch.rule)+'</p><button type="button" data-undo-analysis="'+esc(m.batch.last)+'">Отозвать подсказку</button>':'')+
+      (m.batch.held?'<p>Исход вызова не подтверждён. Автоповтора нет.</p><button type="button" data-retry-analysis="'+esc(m.batch.held)+'">Вернуть в очередь (возможен повторный расход)</button><button type="button" data-skip-analysis="'+esc(m.batch.held)+'">Пропустить без повтора</button>':'')+
+      '<p>Полезно · '+m.useful+' · Ложных · '+m.falseAlarms+'</p>'+
+      m.recent.map(h=>'<div class="monitor-row"><strong>'+esc(h.reason)+'</strong><br>'+esc(h.task==='supervisor'?'Супервизор':h.task.slice(0,8))+' · '+esc(new Date(h.at).toLocaleString())+'<br>'+esc(h.trace.join(' → '))+'<br>'+
+        (h.vote?(h.vote==='useful'?'Отмечено полезным':'Ложная тревога')+' <button type="button" data-monitor-vote="'+(h.vote==='useful'?'falseAlarms':'useful')+'" data-alert="'+esc(h.id)+'">Изменить оценку</button>':'<button type="button" data-monitor-vote="useful" data-alert="'+esc(h.id)+'">Полезно</button> <button type="button" data-monitor-vote="falseAlarms" data-alert="'+esc(h.id)+'">Ложная тревога</button>')+'</div>').join('')+'</details>';
+  }
   function selected() { return selections.get(state.project?.root); }
   function workerKey(root, id) { return root + ':' + id; }
 
@@ -42,15 +59,16 @@
     const job = data.worker;
     const messages = data.chat.map(message => {
       const isAssignment=message.role==='user' && /^Выполни назначенную задачу [a-f0-9-]{36} /.test(message.text);
-      if(isAssignment)return '<details data-worker-message="'+esc(message.id)+'" class="assignment-details" data-ui-detail="assignment-'+esc(message.id)+'"><summary>Поручение оркестратора</summary><div class="chat-markdown message-text">'+chatMarkdownHTML(message.text)+'</div></details>';
+      if(isAssignment)return '<details data-worker-message="'+esc(message.id)+'" class="assignment-details" data-ui-detail="assignment-'+esc(message.id)+'"><summary>Поручение оркестратора</summary><div class="chat-markdown message-text">'+chatMarkdownHTML(message.text,message.role)+'</div></details>';
       const role=message.role==='user'?'Ты / супервизор':message.role==='assistant'?(job.role?({code:'Ревьюер кода',integration:'Интеграционный тестер',ux:'UX/UI-ревьюер',requirements:'Проверяющий требования',domain:'Профильный ревьюер'}[job.role]||'Ревьюер'):'Исполнитель'):'Система';
-      return '<article data-worker-message="'+esc(message.id)+'" class="message '+esc(message.role)+'"><div class="role">'+role+'</div><div class="chat-markdown message-text">'+chatMarkdownHTML(message.text)+'</div>'+(message.truncated?'<button class="secondary" data-worker-full="'+esc(message.id)+'">Читать полностью</button>':'')+'</article>';
+      return '<article data-worker-message="'+esc(message.id)+'" class="message '+esc(message.role)+'"><div class="role">'+role+'</div><div class="chat-markdown message-text">'+chatMarkdownHTML(message.text,message.role)+'</div>'+(message.truncated?'<button class="secondary" data-worker-full="'+esc(message.id)+'">Читать полностью</button>':'')+'</article>';
     }).join('');
     const fragments = Object.entries(data.fragments).map(([id,text]) => '<article class="message assistant" data-worker-message="'+esc(id)+'"><div class="role">Исполнитель</div><div class="chat-markdown message-text">'+chatMarkdownHTML(text)+'</div></article>').join('');
     const question = data.question || (!['running','starting'].includes(job.status) && chatTextQuestion(data.chat.findLast(m=>m.role==='assistant'||m.role==='user')?.role==='assistant' ? data.chat.findLast(m=>m.role==='assistant').text : ''));
     const questions = question?.questions || (question ? [question] : []);
     return '<section class="worker-pane" aria-label="Чат исполнителя"><div class="worker-heading"><div><h2>'+esc(job.title)+'</h2><span class="small muted">'+esc(labels[job.status])+' · отдельный чат'+'</span></div><button class="secondary" id="worker-stop">Остановить</button></div>'+
       '<div class="worker-messages" data-scroll-scope="'+esc(id)+'">'+messages+fragments+'</div><p class="small muted" role="status">'+esc(data.activity?.text || job.reason || '')+'</p>'+
+      (data.turnHealth?'<p class="small muted">'+esc(new Date(data.turnHealth.at).toLocaleString('ru-RU')+' · '+data.turnHealth.summary+' · '+id.slice(0,8))+'</p>':'')+
       (job.inbox.length ? '<p class="small muted">Сообщений для следующего шага: '+job.inbox.length+'</p>' : '')+
       (questions.length ? '<form id="worker-question" class="agent-question-card"><strong>Вопрос исполнителя</strong>'+questions.map((q,i)=>'<label for="worker-answer-'+i+'">'+esc(q.question)+'</label><div class="agent-question-options">'+(q.options||[]).map((o,j)=>'<button type="button" class="secondary" data-worker-option="'+i+':'+j+'">'+esc(o.label)+'</button>').join('')+'</div><input id="worker-answer-'+i+'" aria-label="Свой ответ" required value="'+esc(drafts.get(workerKey(root,id)+':q'+i)||'')+'">').join('')+'<button class="primary" type="submit">Отправить ответ</button></form>' : '')+
       (data.consent ? '<div class="setting-box"><p>Исполнитель ожидает подтверждения</p><p>'+esc(data.consent.message)+'</p><button id="worker-open-consent" class="primary">Посмотреть запрос</button></div>' : '')+
@@ -84,27 +102,33 @@
   function railHTML(team) {
     if (!team) return '<p class="small muted" role="status">Подключаем команду…</p>';
     const running = team.jobs.filter(job => ['starting', 'running'].includes(job.status));
-    const pending = team.jobs.filter(job => ['queued', 'waiting', 'paused', 'failed'].includes(job.status));
-    const completed = team.jobs.filter(job => ['done', 'cancelled'].includes(job.status));
+    const closed=new Set(team.outlook?.closedIds||[]);
+    const archived=j=>!j.consent&&!j.question&&!j.pendingMessages&&['waiting','paused','failed'].includes(j.status)&&(j.replacedBy||closed.has(j.taskId));
+    const pending = team.jobs.filter(job => !archived(job)&& ['queued', 'waiting', 'paused', 'failed'].includes(job.status));
+    const completed = team.jobs.filter(job => archived(job)|| ['done', 'cancelled'].includes(job.status));
     function card(job) {
       const index = team.jobs.indexOf(job) + 1;
       const status = job.question || job.consent ? 'Нужен ответ' : labels[job.status];
-      const action = currentAction(job.activity?.text) || job.reason || (job.status === 'done' ? 'Можно обсудить результат' : 'Ожидает следующего шага');
+      const action = (job.modelChoice?job.modelChoice.model+' · '+job.modelChoice.reason+' · ':'')+(currentAction(job.activity?.text) || job.reason || (job.status === 'done' ? 'Можно обсудить результат' : 'Ожидает следующего шага'));
       return '<button class="team-worker '+(selected()===job.id?'selected':'')+'" data-worker="'+esc(job.id)+'" data-state="'+esc(job.question||job.consent?'waiting':job.status)+'" '+(selected()===job.id?'aria-current="true"':'')+'>'+
         '<span class="team-worker-top"><span class="worker-number">'+(job.role?({code:'Ревью кода',integration:'Тестер интеграций',ux:'UX/UI-ревью',requirements:'Требования',domain:'Профильное ревью'}[job.role]||'Ревьюер'):'Исполнитель '+String(index).padStart(2,'0'))+'</span><span class="team-worker-status">'+esc(status)+'</span></span>'+
         '<strong>'+esc(job.title)+'</strong><span class="worker-action" title="'+esc(job.activity?.text||action)+'">'+esc(action)+'</span></button>';
     }
     const [memory,cpu,vram] = resourceValues(team.resources);
     return '<div class="team-title"><div><h2>Команда</h2><p class="small muted">Исполнители проекта</p></div><span class="team-live-count">'+running.length+' в работе</span></div>'+
+      monitorHTML(team.monitor)+
+      (team.autoAgents?'<p class="muted">Автоматически · работают '+running.length+' · '+(!team.enabled?'очередь на паузе':team.nextBatch.length?'можно запустить ещё '+team.nextBatch.length:pending.some(j=>j.status==='queued')?'следующий запуск ждёт условий':'нет новых назначений')+'</p>':'')+
+      (team.outlook?.openCount?'<div class="queue-overview"><strong>'+(!team.enabled?'Очередь на паузе':running.length?'Выполняется работа':pending.some(j=>j.status==='queued')?'Ожидание запуска':'Нет активных исполнителей')+'</strong><span>Открыто задач · '+team.outlook.openCount+'</span>'+(team.outlook.ready.length?'<span>Без зависимостей · '+esc(team.outlook.ready[0])+'</span>':'')+'</div>':'')+
+      (team.outlook?.chain.length?'<details data-ui-detail="release-path" class="team-settings desk-path"><summary>Шагов в цепочке · '+team.outlook.chain.length+'</summary><p>'+ (team.outlook.ms?'По медиане похожих запусков около '+Math.ceil(team.outlook.ms/60000)+' мин без очереди':'Самая длинная зависимость. Для прогноза времени мало данных.')+'</p>'+team.outlook.chain.map((r,i)=>'<p>'+ (i+1)+'. '+esc(r.title)+' · '+esc(labels[r.status]||r.status)+(r.reason?'<br>'+esc(r.reason):'')+'</p>').join('')+(team.outlook.invalid?'<p>Проверьте зависимости задач · '+team.outlook.invalid+'</p>':'')+(team.outlook.ready.length?'<strong>Зависимости выполнены</strong>':'')+team.outlook.ready.map(x=>'<p>'+esc(x)+'</p>').join('')+(team.outlook.heldCount?'<strong>Ожидание направления · '+team.outlook.heldCount+'</strong>'+team.outlook.held.map(x=>'<p>'+esc(x.title)+' · '+esc(x.reason)+'</p>').join(''):'')+'</details>':'')+
       (running.length?'<div class="team-group">'+running.map(card).join('')+'</div>':'')+
       (pending.length?'<div class="team-group"><h3 class="team-section-label">Ожидают · '+pending.length+'</h3>'+pending.map(card).join('')+'</div>':'')+
-      (!running.length&&!pending.length?'<div class="team-empty"><span class="team-empty-mark" aria-hidden="true">◇</span><h3>'+(!team.jobs.length?'Всё начинается с цели':'Работа завершена')+'</h3><p>'+(!team.jobs.length?'Расскажи оркестратору, что нужно сделать. Здесь появятся задачи и исполнители.':'Результаты можно обсудить с оркестратором или исполнителями.')+'</p></div>':'')+
-      (completed.length?'<details class="team-completed" data-ui-detail="completed-workers" '+(completed.some(job=>job.id===selected())?'open':'')+'><summary>Завершённые <span>'+completed.length+'</span></summary>'+completed.map(card).join('')+'</details>':'')+
+      (!running.length&&!pending.length&&!team.outlook?.openCount?'<div class="team-empty"><span class="team-empty-mark" aria-hidden="true">◇</span><h3>'+(!team.jobs.length?'Всё начинается с цели':'Работа завершена')+'</h3><p>'+(!team.jobs.length?'Расскажи оркестратору, что нужно сделать. Здесь появятся задачи и исполнители.':'Результаты можно обсудить с оркестратором или исполнителями.')+'</p></div>':'')+
+      (completed.length?'<details class="team-completed" data-ui-detail="completed-workers" '+(completed.some(job=>job.id===selected())?'open':'')+'><summary>История запусков <span>'+completed.length+'</span></summary>'+completed.map(card).join('')+'</details>':'')+
       (team.reviewError?'<p class="error-text">Оркестратор ожидает продолжения: '+esc(team.reviewError)+'</p>':'')+
       '<details class="team-settings" data-ui-detail="team-settings"><summary>Ресурсы и очередь <span class="queue-state">'+(team.enabled?'Активна':'Пауза')+'</span></summary>'+
         '<div class="resource-metrics"><div><span>Свободная память</span><strong>'+memory+'</strong></div><div><span>Загрузка CPU</span><strong>'+cpu+'</strong></div><div><span>Видеопамять</span><strong>'+vram+'</strong></div></div>'+
-        '<div class="team-controls"><label for="team-max">Параллельных агентов</label><select id="team-max">'+[1,2,3,4].map(n=>'<option '+(n===team.maxAgents?'selected':'')+'>'+n+'</option>').join('')+'</select><button class="secondary" id="team-toggle">'+(team.enabled?'Приостановить очередь':'Включить очередь')+'</button><button class="danger" id="team-stop-all">Остановить всех</button></div>'+
-        '<p class="small muted">Резерв памяти — 2 ГБ. До '+team.globalMaxAgents+' исполнителей во всех проектах. Ресурсы задачи задаются на доске.</p></details>';
+        '<div class="team-controls"><label for="team-max">Исполнители</label><select id="team-max" '+(team.preparationSlots?'disabled':'')+'><option value="auto" '+(team.autoAgents?'selected':'')+'>Автоматически</option>'+[1,2,3,4].map(n=>'<option '+(!team.autoAgents&&n===team.maxAgents?'selected':'')+'>'+n+'</option>').join('')+'</select><label for="team-prep">Раздельные места</label><select id="team-prep">'+[0,1,2,3].map(n=>'<option value="'+n+'" '+(n===(team.preparationSlots||0)?'selected':'')+'>'+(n?n+' на подготовку + 1 на запуск':'Общий лимит проекта')+'</option>').join('')+'</select><button class="secondary" id="team-toggle">'+(team.enabled?'Приостановить очередь':'Включить очередь')+'</button><button class="danger" id="team-stop-all">Остановить всех</button></div>'+
+        '<p class="small muted">Резерв памяти — 1 ГиБ. При раздельных местах вместо лимита проекта действует выбранная схема. Сборкам и игровым проверкам назначайте ресурс asset-pipeline. До '+team.globalMaxAgents+' исполнителей во всех проектах. Ресурсы задачи задаются на доске.</p></details>';
   }
 
   render = function() {
@@ -155,7 +179,17 @@
     if (selected()) { layout.hidden=true;const pane=document.createElement('div');pane.className='worker-container';pane.innerHTML=workerHTML(root,selected());main.append(pane); }
     $('#orchestrator-tab').onclick=()=>{selections.delete(root);render();};
     rail.querySelectorAll('[data-worker]').forEach(button=>button.onclick=()=>{selections.set(root,button.dataset.worker);render();loadTeam();});
-    $('#team-max')?.addEventListener('change',async event=>{try{await api('teamConfigure',root,{maxAgents:Number(event.target.value)});await loadTeam();}catch(e){error(e);}});
+    rail.querySelectorAll('[data-undo-analysis],[data-skip-analysis],[data-retry-analysis],[data-permit-analysis]').forEach(button=>button.onclick=async()=>{
+      try{await api('runtimeConfigure',root,button.dataset.retryAnalysis?{reflectionRetry:button.dataset.retryAnalysis}:button.dataset.permitAnalysis?{reflectionPermit:button.dataset.permitAnalysis}:button.dataset.undoAnalysis?{reflectionUndo:button.dataset.undoAnalysis}:{reflectionSkip:button.dataset.skipAnalysis});await loadTeam();}catch(e){error(e);}
+    });
+    rail.querySelector('#monitor-mode')?.addEventListener('change',async event=>{
+      try{await api('runtimeConfigure',root,{monitorMode:event.target.value});await loadTeam();}catch(e){error(e);}
+    });
+    rail.querySelectorAll('[data-monitor-vote]').forEach(button=>button.onclick=async()=>{
+      try{await api('runtimeConfigure',root,{monitorVote:{id:button.dataset.alert,vote:button.dataset.monitorVote}});await loadTeam();}catch(e){error(e);}
+    });
+    $('#team-prep')?.addEventListener('change',async event=>{try{await api('teamConfigure',root,{preparationSlots:Number(event.target.value)});await loadTeam();}catch(e){error(e);}});
+    $('#team-max')?.addEventListener('change',async event=>{try{await api('teamConfigure',root,event.target.value==='auto'?{autoAgents:true}:{maxAgents:Number(event.target.value)});await loadTeam();}catch(e){error(e);}});
     $('#team-toggle')?.addEventListener('click',async()=>{try{await api('teamConfigure',root,{enabled:!teams.get(root).enabled});await loadTeam();}catch(e){error(e);}});
     $('#team-stop-all')?.addEventListener('click',async()=>{try{await api('teamPause',root);await loadTeam();}catch(e){error(e);}});
     bindWorker(root);
@@ -169,12 +203,11 @@
     const key=workerKey(root,id);
     $('#worker-chat-input').oninput=event=>drafts.set(key,event.target.value);
     $('#worker-chat-input').attachmentDraft={get:()=>drafts.get(key)||'',set:value=>drafts.set(key,value)};
+    $('#worker-chat-form').dataset.worker=id;
     $('#worker-chat-form').onsubmit=async event=>{
       event.preventDefault();const text=$('#worker-chat-input').value;
       if(!text.trim())return;
-      const button=event.target.querySelector('button[type="submit"]');button.disabled=true;
-      try{await api('workerChat',root,id,text);drafts.delete(key);await loadTeam();}
-      catch(e){error(e);}finally{if(button.isConnected)button.disabled=false;}
+      try{queueChat(root,id,text);drafts.delete(key);$('#worker-chat-input').value='';}catch(e){error(e);}
     };
     $('#worker-chat-input').onkeydown=event=>{if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();$('#worker-chat-form').requestSubmit();}};
     $('#worker-stop').onclick=async()=>{try{await api('teamPause',root,id);await loadTeam();}catch(e){error(e);}};

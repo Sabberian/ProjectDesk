@@ -31,20 +31,40 @@ const wait=async fn=>{const until=Date.now()+20000;while(Date.now()<until){if(aw
     await page.locator('.nav[data-nav=chat]').click();
     await page.locator('.team-rail').waitFor();
     await page.locator('.chat-welcome').waitFor();
+    await page.locator('[data-ui-detail="monitor"] > summary').click();
+    assert.match(await page.locator('[data-ui-detail="monitor"]').innerText(),/Разбор каждых 10 задач/);
+    const mode=page.locator('#monitor-mode');
+    assert.equal(await mode.inputValue(),'balanced');
+    for(const monitorMode of ['local','balanced']){
+      await mode.selectOption(monitorMode);
+      await wait(async()=> (await api('teamState',store.root)).monitor.mode===monitorMode);
+    }
+    await page.locator('[data-ui-detail="monitor"] > summary').click();
     await page.getByRole('button',{name:'Составить план',exact:true}).click();
     assert.match(await page.locator('#chat-input').inputValue(),/план разработки/);
     await page.locator('#chat-input').fill('');
     await page.screenshot({path:path.join(work,'orchestrator-empty.png')});
-    await page.locator('.team-settings > summary').click();
+    await page.locator('details[data-ui-detail="team-settings"] > summary').click();
+    assert.equal(await page.locator('#team-max').inputValue(),'auto');
     await page.locator('#team-max').selectOption('3');
     await page.waitForTimeout(2200);
-    assert.equal(await page.locator('.team-settings').evaluate(el=>el.open),true);
-    await page.locator('.team-settings > summary').click();
+    assert.equal(await page.locator('details[data-ui-detail="team-settings"]').evaluate(el=>el.open),true);
+    await page.locator('details[data-ui-detail="team-settings"] > summary').click();
+    assert.equal((await api('teamState',store.root)).autoAgents,false);
     await page.locator('#team-visibility').click();
     assert.equal(await page.locator('.team-rail').isVisible(),false);
     await page.locator('#team-visibility').click();
     assert.equal(await page.locator('.team-rail').isVisible(),true);
     await page.locator('.composer-settings > summary').click();
+    await page.getByRole('button',{name:'Выбор по задаче',exact:true}).click();
+    await page.locator('#route-enabled').check();
+    await page.locator('#route-simple [data-choice-model]').selectOption('test-ui');
+    await page.locator('#route-complex [data-choice-model]').selectOption('test-ui');
+    await page.locator('#route-threshold').fill('17');
+    await page.locator('#dialog-form button[type=submit]').click();
+    await page.locator('#route-threshold').waitFor({state:'hidden',timeout:4000});
+    const route=(await api('models',store.root)).policy;
+    assert.equal(route.threshold,17);assert.equal(route.enabled,true);assert.equal(route.simple.model,'test-ui');
     await page.locator('#agent-access').waitFor();
     await page.waitForTimeout(2100);
     assert.equal(await page.locator('.composer-settings').evaluate(el=>el.open),true);
@@ -55,6 +75,7 @@ const wait=async fn=>{const until=Date.now()+20000;while(Date.now()<until){if(aw
     assert.equal(await page.locator('#chat-history-query').inputValue(),'проверка');
     await page.locator('#chat-history-query').fill('');
     await page.locator('#conversation-history > summary').click();
+    atomic(control,{monitorProbe:tasks[0].id});
     await api('teamDispatch',store.root,tasks.map(t=>t.id));
     await wait(async()=> (await api('teamState',store.root)).jobs.filter(j=>j.status==='running').length===2);
     let team=await api('teamState',store.root);
@@ -102,6 +123,11 @@ const wait=async fn=>{const until=Date.now()+20000;while(Date.now()<until){if(aw
     await page.locator('#orchestrator-tab').click();
     await wait(()=>fs.readFileSync(log,'utf8').includes('Получены отчёты исполнителей'));
     await page.locator('[data-worker="'+third.id+'"]').click();
+    const records=fs.readFileSync(log,'utf8').trim().split('\n').map(line=>JSON.parse(line));
+    const reports=records.filter(row=>!row.taskId&&row.input?.includes('Сверка (задача'));
+    assert.equal(reports.length,1,'one integrated supervisor audit');
+    assert.ok(!reports[0].input.includes('do-not-forward-test-data'));
+    assert.ok(records.some(row=>row.taskId&&row.input?.includes('Контракт ')));
     const transcript=page.locator('.worker-messages');
     atomic(control,{[tasks[2].id]:'long-answer'});
     await transcript.getByText('Ответ исполнителя.').waitFor();
@@ -130,8 +156,24 @@ const wait=async fn=>{const until=Date.now()+20000;while(Date.now()<until){if(aw
     await page.screenshot({path:path.join(work,'orchestrator-team.png')});
     await page.setViewportSize({width:950,height:720});
     await page.screenshot({path:path.join(work,'orchestrator-team-compact.png')});
+    // Effective widths at 200% zoom in normal and minimum-sized windows.
+    for(const [width,height] of [[640,450],[475,360]]) {
+      await page.setViewportSize({width,height});
+      await workerInput.focus();
+      await workerInput.scrollIntoViewIfNeeded();
+      await page.keyboard.press('Tab');
+      await page.keyboard.press('Shift+Tab');
+      const usable=await workerInput.evaluate(el=>{
+        const box=el.getBoundingClientRect(),label=el.labels[0].getBoundingClientRect();
+        return document.activeElement===el && box.width>=300 && box.top>=0 && box.bottom<=innerHeight &&
+          box.top-label.bottom>=5 && document.documentElement.scrollWidth<=innerWidth;
+      });
+      assert.ok(usable,'Worker composer must remain visible and keyboard accessible at '+width);
+      assert.equal(await workerInput.inputValue(),workerDraft);
+    }
+    await page.setViewportSize({width:950,height:720});
     const teamRail=page.locator('.team-rail');
-    await teamRail.locator('.team-settings > summary').click();
+    await teamRail.locator('details[data-ui-detail="team-settings"] > summary').click();
     await teamRail.locator('.resource-metrics strong').first().waitFor();
     const teamPosition=await teamRail.evaluate(el=>{
       el.scrollTop=el.scrollHeight;

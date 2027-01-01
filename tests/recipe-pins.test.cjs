@@ -1,0 +1,23 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path');
+const assert=require('node:assert/strict'),test=require('node:test');
+const pins=require('../lib/recipe-pins.cjs'),{cleanRecipe}=require('../lib/tools-config.cjs');
+test('pins belong to recipe and ordered external tools only, with no supplied paths in the report',t=>{
+ const dir=fs.mkdtempSync(path.join(fs.realpathSync.native(require('node:os').tmpdir()),'pd-pin-'));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const file=path.join(dir,'sample.exe'),ref=path.join(dir,'ref.dll');
+ fs.writeFileSync(file,'first');fs.writeFileSync(ref,'second');
+ const r=cleanRecipe({id:'m3',name:'test',command:file,args:['--ref',ref],verifyArchive:true});
+ assert.equal(r.verifyArchive,true);
+ assert.equal(pins.status(r),undefined);
+ r.toolPins=pins.register(r);
+ const recipe=cleanRecipe(r),result=pins.verify(recipe);
+ assert.equal(result.status,'verified');assert.ok(!JSON.stringify(result).includes('sample.exe'));
+ assert.notEqual(pins.verify({...recipe,args:['--other',ref]}).version,result.version);
+ assert.throws(()=>pins.verify({...recipe,args:[...r.args,file]}),/зарегистрированные/);
+ fs.writeFileSync(file,'replacement');assert.throws(()=>pins.verify(recipe),/программа/);
+ fs.writeFileSync(file,'first');fs.writeFileSync(ref,'changed');
+ assert.throws(()=>pins.verify(recipe),/аргумент №2/);
+ fs.unlinkSync(ref);assert.equal(pins.status(recipe).status,'unavailable');
+ assert.throws(()=>cleanRecipe({...r,toolPins:[]}));
+});

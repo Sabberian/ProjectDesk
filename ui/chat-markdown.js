@@ -17,7 +17,11 @@ function chatLocalPath(href,root){
  if(target.includes(':'))return null;
  return target.replace(/^\.\//,'');
 }
-function chatMarkdownHTML(text){
+function chatMarkdownHTML(text,role){
+ if(role==='assistant'&&typeof text==='string'){
+  const status=/^::browser-complete\{title="([^"\r\n]{1,160})"\}$/.exec(text.trim());
+  if(status)return '<span class="muted" role="status">Браузер · '+esc(status[1])+'</span>';
+ }
  const localLinks=new Map(),renderer=new marked.Renderer();
  renderer.link=function(token){
   const local=chatLocalPath(token.href,state.project?.root);

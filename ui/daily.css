@@ -86,3 +86,95 @@ textarea:focus-visible, summary:focus-visible {
   #day-chat-entry, .day-tabs button, .day-task { transition: none; }
 }
 .sidebar-scroll, .team-rail { overscroll-behavior-y: contain; }
+
+/* Keep the conversation and send controls available when decisions are open. */
+.orchestration-main > .chat-layout {
+  container-type: size;
+  overflow-y: auto;
+}
+.chat-layout .inbox-container {
+  max-height: min(45cqh, 360px);
+  padding: 2px 6px 6px 2px;
+  scrollbar-gutter: stable;
+}
+.inline-requests > summary {
+  position: sticky;
+  top: -2px;
+  z-index: 1;
+  background: #1c1e20;
+  font-size: 13px;
+}
+.chat-layout .chat-messages {
+  min-height: 86px;
+  padding: 12px 8px;
+}
+.chat-layout .chat-messages:has(.chat-welcome) {
+  align-items: safe center;
+  padding: 6px;
+}
+.chat-layout:has(.inline-requests[open]) .chat-welcome h2 { display:none }
+.chat-layout:has(.inline-requests[open]) .chat-welcome p { font-size:13px; line-height:1.45 }
+.conversation-history > summary, .composer-settings > summary { font-size:13px }
+.chat-layout .composer { flex:none; margin-top:6px; padding:10px 14px 6px }
+.chat-layout .composer textarea { min-height:52px; max-height:18cqh; padding:4px 0 8px }
+.chat-layout .composer-settings { margin-top:6px }
+.chat-layout .chat-keyboard-hint { font-size:12px }
+@container (height < 620px) {
+  .chat-layout .chat-keyboard-hint { display:none }
+  .chat-layout .composer textarea { min-height:42px; height:48px }
+}
+.team-rail .portfolio-project {
+  background:#24272a;
+  border:1px solid #444c53;
+  border-radius:12px;
+  margin:0 6px 12px 0;
+  padding:4px;
+}
+.portfolio-project .team-worker {
+  border:0;
+  background:transparent;
+  margin:0;
+  padding:8px;
+  gap:5px;
+}
+.portfolio-project .team-worker:hover { background:#303941 }
+.portfolio-project .team-worker-top { flex-wrap:wrap; gap:4px 10px }
+.portfolio-project .team-worker-top strong { overflow-wrap:anywhere; min-width:0 }
+.portfolio-project .team-worker-top span { white-space:nowrap; color:#b2dcec; font-size:13px }
+.portfolio-project .worker-task, .portfolio-project small { font-size:13px; line-height:1.45 }
+.portfolio-project .portfolio-lifecycle {
+  display:block;
+  margin:0 0 0 auto;
+  padding:5px 9px;
+  min-height:32px;
+  border-color:transparent;
+  color:#bec8d2;
+  background:transparent;
+}
+.portfolio-project .portfolio-lifecycle:hover { background:#393e44; color:white }
+.chat-layout:has(.inline-requests[open]) .welcome-symbol,
+.chat-layout:has(.inline-requests[open]) .welcome-prompts { display:none }
+.inline-requests .human-decision { margin:0; padding:9px 12px; max-height:none }
+.inline-requests .human-decision legend { font-size:12px; margin:0 }
+.inline-requests .human-decision label { margin:3px 0 }
+.inline-requests .decision-options { margin:5px 0 8px }
+.inline-requests .decision-options:empty { display:none }
+.inline-requests fieldset:has(> input:only-of-type + button[type=submit]) {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  column-gap:10px;
+  align-items:center;
+}
+.inline-requests fieldset > :not(input,button[type=submit]) { grid-column:1 / -1 }
+.inline-requests fieldset > input:only-of-type:has(+ button[type=submit]) { margin:0 }
+@media (max-height:850px) {
+  .orchestration-main #day-chat-entry { min-height:44px; margin:2px auto 4px; padding:5px 12px }
+  #day-chat-entry strong, #day-chat-entry small { display:inline-block; margin:0 10px 0 0 }
+  .orchestration-main .orchestration-tabs { padding-bottom:6px; margin-bottom:4px; min-height:38px }
+}
+.chat-layout .chat-messages .empty.chat-welcome { margin:0; padding:8px; min-height:0 }
+@container (height < 680px) {
+  .chat-layout .welcome-symbol { display:none }
+  .chat-layout .chat-welcome h2 { font-size:22px; margin:0 0 6px }
+  .chat-layout .chat-welcome p { margin:0; line-height:1.5 }
+}

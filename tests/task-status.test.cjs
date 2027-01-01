@@ -43,3 +43,16 @@ test('closing obsolete assignments preserves completed work and distinguishes or
  assert.equal(rows[0].status,'done');assert.equal(rows[1].status,'superseded');
  assert.equal(rows[1].reason,'Replaced by the shipped route');assert.doesNotMatch(rows[1].nextAction,/ревью/);
 });
+
+test('a reopened task is never reported done and only exact prior requirements get a hint',()=>{
+ const api=require('../lib/accepted-tasks.cjs');
+ const t={id:'a',title:'Verify',workId:'w',status:'done',description:'Object 1'};
+ const store={task:()=>t},queue={jobs:[{id:'one',taskId:t.id,workId:t.workId,status:'done'}]};
+ const history={tasks:api.capture(store,queue.jobs,'w')},accepted=[{workId:'w',hash:'abc',reviewIds:['r'],history}];
+ t.status='planned';t.revision=7;
+ const rows=()=>projectTasks(project,[t],queue,{matches:api.matches(store,[t],queue,accepted)});
+ assert.equal(rows()[0].status,'planned');assert.match(rows()[0].reason,/abc/);
+ t.description='Object 2';assert.doesNotMatch(rows()[0].reason,/abc/);
+ t.dependsOn=['unknown'];assert.equal(rows()[0].status,'blocked');delete t.dependsOn;
+ t.description='Object 1';queue.jobs[0].id='another';assert.doesNotMatch(rows()[0].reason,/abc/);
+});

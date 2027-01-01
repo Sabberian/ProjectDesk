@@ -27,7 +27,7 @@ async function inspectChain(file, io) {
   for (const p of ancestors(file)) {
     const m = await io.inspect(p);
     demand(m && m.reparse === false && m.symlink === false, 'reparse/unknown: ' + p);
-    demand(typeof m.realPath === 'string' && m.realPath.toLowerCase() === p.toLowerCase(), 'resolved path changed');
+    demand(typeof m.realPath === 'string' && m.realPath.toLowerCase() === p.toLowerCase(), 'resolved path changed: '+p);
     demand(p === file ? m.file === true && m.links === 1 : m.directory === true, 'file type or hardlink');
     if (p === file) demand(m.size === PIN.size, 'size mismatch');
   }

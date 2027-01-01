@@ -55,11 +55,12 @@ test('Windows junction and source symlink denied; privilege failure is not PASS'
   assert.throws(()=>f.call());assert.deepEqual(fs.readdirSync(outside),[]);
 });
 test('faults before publication leave target absent',t=>{
-  for(const method of ['writeFileSync','fsyncSync','linkSync']){
+  for(const method of ['writeSync','fsyncSync','linkSync']){
     const f=fixture(t),original=fs[method];let triggered=false;
     fs[method]=function(...args){
       // Do not fail the lock's PID write/flush; fail temp IO or publication.
-      if(method==='linkSync'||(method==='writeFileSync'&&Buffer.isBuffer(args[1]))||
+      if(method==='linkSync'||(method==='writeSync'&&Buffer.isBuffer(args[1])&&fs.existsSync(tempPath(f.target,f.a))&&
+          fs.fstatSync(args[0]).ino===fs.statSync(tempPath(f.target,f.a)).ino)||
         (method==='fsyncSync'&&fs.fstatSync(args[0]).size===f.data.length)){
         triggered=true;throw Object.assign(Error('injected'),{code:method==='linkSync'?'EPERM':'ENOSPC'});
       }

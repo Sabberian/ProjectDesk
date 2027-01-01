@@ -1,0 +1,22 @@
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+const {Store}=require('../lib/store.cjs'),{Pipeline}=require('../lib/pipeline.cjs'),{deliver}=require('../lib/chat-outbox.cjs');
+const receipts=require('../lib/event-receipts.cjs');
+test('persistent outbox reconciles before retry and preserves the whole attachment message',t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pd-outbox-')),store=new Store(path.join(dir,'p'));store.create('Chat');
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const root=store.root,open=()=>new Pipeline({store:()=>store,changed:()=>{}});
+ const id='out-'+require('node:crypto').randomUUID(),text='see files/attachments/image.png';
+ const args={pipeline:open(),root,id,text,notify:(s,m)=>s.appendMessage(m)};
+ assert.equal(deliver({...args,check:true}),'missing');
+ assert.equal(deliver(args),'queued');
+ args.pipeline=open();
+ assert.equal(deliver(args),'queued');
+ assert.equal(args.pipeline.state(root).inbox.length,1);
+ assert.equal(store.chatPage({limit:5}).entries.length,1);
+ assert.throws(()=>deliver({...args,text:'different'}),/другим/);
+ receipts.reserve(store,id,'dispatch');
+ assert.equal(deliver(args),'unknown');
+ receipts.record(store,id);
+ assert.equal(deliver(args),'received');
+ assert.equal(store.messageById(id).text,text);
+});

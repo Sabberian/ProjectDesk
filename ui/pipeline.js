@@ -5,25 +5,31 @@
   const observations = new Map();
   const workStates = { active:'В работе', waiting_user:'Нужно решение', paused:'На паузе', superseded:'Заменено', done:'Готово' };
   const phases = { specify:'Спецификация',plan:'План',tasks:'Декомпозиция',implement:'Реализация',review:'Проверка',done:'Готово' };
-  let previousRoot = null;
-  const inlineState=new Map(),seenDecisions=new Map();
+  let previousRoot = null, nextPoll = 0;
+  const inlineState=new Map();
 
   async function load() {
     const root = state.project?.root;
     if (!root || document.hidden || loading.has(root)) return;
     loading.add(root);
+    const started=Date.now();
     try {
       const value = await api('pipelineState', root);
       cache.set(root, value);
       const validObservations=new Set(value.decisions.filter(d=>d.answerDelivery?.status==='unknown').map(d=>root+':'+d.id));
       for(const key of observations.keys())if(key.startsWith(root+':')&&!validObservations.has(key))observations.delete(key);
+      const validDrafts=new Set(value.decisions.map(d=>root+':'+d.id));
+      for(const key of drafts.keys())if(key.startsWith(root+':')&&!validDrafts.has(key)&&!sending.has(key))drafts.delete(key);
       const signature = JSON.stringify(value);
       if (state.project?.root === root && rendered.get(root) !== signature && !$('#modal').open) {
         requestLiveRender();
         rendered.set(root, signature);
       }
     } catch (e) { if(state.project?.root===root)error(e); }
-    finally { loading.delete(root); }
+    finally {
+      loading.delete(root);
+      if(state.project?.root===root)nextPoll=Date.now()+Math.min(15000,Math.max(500,Date.now()-started));
+    }
   }
 
   function decisionHTML(decision, first = false) {
@@ -37,11 +43,15 @@
     }
     const values=drafts.get(key)||Object.create(null);
     return '<form class="human-decision agent-question-card" '+(first?'id="agent-question-card"':'')+' data-decision="'+esc(decision.id)+'"><fieldset '+(sending.has(key)?'disabled':'')+'><legend>'+esc(source)+(work?' · '+esc(work.title):'')+'</legend>'+
+      (decision.accessReview?'<div class="setting-box"><strong>Проверка рисков плана</strong><p>'+
+        esc(decision.accessReview.risks.join(' · ')||'По тексту явных рисков не выявлено')+'</p>'+
+        decision.accessReview.actions.map(a=>'<p>'+esc(a.id+' · '+a.command+' '+JSON.stringify(a.args))+'</p>').join('')+
+        '<small>Утверждение разрешает указанные проверки версий. Для остальных локальных команд потребуется отдельное решение.</small></div>':'')+
       decision.questions.map((question,index)=>'<label for="decision-'+esc(decision.id)+'-'+index+'">'+esc(question.question)+'</label><div class="decision-options">'+(question.options||[]).map((option,choice)=>
         '<button type="button" class="'+(decision.kind==='plan'&&choice===0?'primary':'secondary')+'" data-decision-choice="'+index+':'+choice+'">'+esc(option.label)+(option.description?'<small>'+esc(option.description)+'</small>':'')+'</button>').join('')+'</div><input id="decision-'+esc(decision.id)+'-'+index+'" data-answer-index="'+index+'" placeholder="'+(decision.kind==='plan'?'Уточнение к плану или свой ответ':'Свой ответ')+'" aria-label="Свой ответ" value="'+esc(values[question.id]||'')+'" required>').join('')+
       (decision.context?'<details class="decision-context" data-ui-detail="decision-'+esc(decision.id)+'"><summary>Контекст запроса</summary><p>'+esc(decision.context)+'</p></details>':'')+
       (decision.binding?'<p class="small muted">Область: '+esc(decision.binding.scope.description)+'. Делегирование не разрешает сборку, установку и внешние действия.</p><button class="secondary" type="button" data-delegate>Выбрать техническое решение самостоятельно</button>':'')+
-      '<button class="secondary" type="submit">Отправить ответ</button></fieldset></form>';
+      '<button class="secondary" type="submit">'+(decision.kind==='plan'?'Отправить на доработку':'Отправить ответ')+'</button></fieldset></form>';
   }
 
   function inboxHTML(decisions, page = false) {
@@ -153,18 +163,73 @@
     } catch(e){error(e);}
   }
 
+  function workLabel(work,data){
+    if(work.attention==='decision')return 'Нужно решение';
+    const jobs=(data?.jobs||[]).filter(job=>job.workId===work.id);
+    const count=jobs.filter(job=>job.status==='running').length;
+    if(count)return 'Исполнителей в работе · '+count;
+    if(work.attention==='dependency')return 'Ожидание зависимости · '+(work.waitForReply||work.waitReason||'проверка результата');
+    if(work.waitReason)return work.waitReason;
+    if(work.status!=='active')return workStates[work.status];
+    if(data?.suspended)return 'Очередь на паузе';
+    if(jobs.some(j=>j.status==='starting'))return 'Запуск исполнителя';
+    if(jobs.some(j=>j.status==='queued'))return 'В очереди';
+    return 'План активен · нет работающих исполнителей';
+  }
+
   function workDialog(root,work) {
     const tasks=state.snapshot.tasks.filter(task=>task.workId===work.id);
-    modal('<div class="dialog-top"><h2>'+esc(work.title)+'</h2><button id="close-work" aria-label="Закрыть">×</button></div><p>'+esc(work.goal)+'</p><p class="small muted">'+esc(work.waitReason || workStates[work.status])+' · '+esc(phases[work.phase])+'</p><div class="work-documents">'+
+    const completed=(cache.get(root)?.works||[]).filter(w=>w.status==='done'&&w.kind==='code'&&w.id!==work.id);
+    const successors=work.replacement?.targets?.map(t=>completed.find(w=>w.id===t.id)).filter(Boolean)||
+      completed.filter(w=>work.status==='superseded'&&work.summary?.includes(w.id));
+    const links=successors.map(w=>'<button class="secondary" data-successor="'+esc(w.id)+'">'+esc(w.title)+'</button>').join('');
+    const choices=completed.map(w=>'<option value="'+esc(w.id)+'">'+esc(w.title)+'</option>').join('');
+    const checkForm=work.status==='paused'&&choices?'<label>Принятый результат<select id="successor-id"><option value="">Без привязки к приёмке</option>'+choices+'</select></label>'+
+      '<details><summary>Принятые зависимости</summary><select multiple aria-label="Зависимости" id="successor-deps">'+choices+'</select></details>'+
+      '<button class="secondary" id="check-successor">Сверить файлы и критерии</button><div id="successor-report" role="status"></div>'+
+      '<button class="secondary" id="successor-remainder">Создать задачу по недостающим критериям</button>':'';
+    modal('<div class="dialog-top"><h2>'+esc(work.title)+'</h2><button id="close-work" aria-label="Закрыть">×</button></div><p>'+esc(work.goal)+'</p><p class="small muted">'+esc(workLabel(work,cache.get(root)))+' · '+esc(phases[work.phase])+'</p>'+(work.workflowReason?'<p class="small muted">'+esc(({strict:'Spec Kit',standard:'Краткий план',light:'По задачам'})[work.workflowMode])+' · '+esc(work.workflowReason)+'</p>':'')+'<div class="work-documents">'+
       (work.kind==='code'?['spec.md','plan.md','tasks.md','report.md','review.md','handoff.md'].map(file=>'<button class="secondary" data-spec-file="'+file+'">'+esc(file)+'</button>').join(''):'')+
       '</div><div id="work-document" class="chat-markdown"></div><h3>Задачи · '+tasks.length+'</h3>'+tasks.map(task=>'<p>'+esc(task.title)+' · '+esc(statuses[task.status])+'</p>').join('')+
       (work.kind==='code'&&work.phase==='review'?'<button class="secondary" id="preview-transfer">Проверить файлы для переноса</button>':'')+
-      (work.status==='paused'?'<details><summary>Пометить как заменённое</summary><label>Чем заменено направление<textarea id="replacement-summary" maxlength="12000"></textarea></label><button class="secondary" id="replace-work">Перенести в историю</button></details>':'')+
+      (work.status==='paused'?'<details><summary>Пометить как заменённое</summary>'+checkForm+'<label>Сопоставление критериев или оставшаяся работа<textarea id="replacement-summary" maxlength="12000"></textarea></label><button class="secondary" id="replace-work">Перенести в историю</button></details>':'')+
+      (links?'<h3>Заменено результатом</h3>'+links+(work.replacement?'<p>Сверено файлов · '+work.replacement.files.length+'. Сведения на момент замены.</p>':'<p>Историческая ссылка из отчёта. Хеши не сверены автоматически.</p>'):'')+
       (work.summary?'<h3>Результат</h3><p>'+esc(work.summary)+'</p>':''),dialog=>{
         dialog.querySelector('#close-work').onclick=closeModal;
         const preview=dialog.querySelector('#preview-transfer');if(preview)preview.onclick=()=>transferDialog(root,work);
         const replace=dialog.querySelector('#replace-work');
-        if(replace)replace.onclick=async()=>{replace.disabled=true;try{await api('workSupersede',root,work.id,dialog.querySelector('#replacement-summary').value);closeModal();await load();render();}catch(e){error(e);}finally{replace.disabled=false;}};
+        for(const button of dialog.querySelectorAll('[data-successor]'))button.onclick=()=>{
+          const next=successors.find(w=>w.id===button.dataset.successor);if(next){closeModal();workDialog(root,next);}
+        };
+        const selection=dialog.querySelector('#successor-id'),deps=dialog.querySelector('#successor-deps');
+        const text=()=>dialog.querySelector('#replacement-summary').value;
+        const chosen=()=>[selection.value,...Array.from(deps.selectedOptions).map(o=>o.value)];
+        let proof;
+        if(selection){
+          const report=dialog.querySelector('#successor-report'),check=dialog.querySelector('#check-successor');
+          selection.onchange=deps.onchange=()=>{proof=null;report.textContent='';replace.disabled=!!selection.value||deps.selectedOptions.length>0;};
+          check.onclick=async()=>{
+            const targets=chosen();check.disabled=true;proof=null;replace.disabled=true;
+            try{
+              const response=await api('workSupersede',root,work.id,'',{action:'preview',targets});
+              if(JSON.stringify(targets)!==JSON.stringify(chosen()))return;
+              report.innerHTML='<p>Совпали файлы · '+response.files.length+'. Статическая сверка без подтверждения запуска.</p>'+
+                '<details><summary>Сравнить критерии</summary><p>'+esc(response.criteria)+'</p>'+
+                response.targets.map(x=>'<h4>'+esc(x.title)+'</h4><p>'+esc(x.criteria)+'</p>').join('')+'</details>';
+              proof=response.token;replace.disabled=false;
+            }catch(e){report.textContent=e.message;}finally{check.disabled=false;}
+          };
+          dialog.querySelector('#successor-remainder').onclick=async()=>{
+            try{await api('workSupersede',root,work.id,text(),{action:'remaining'});closeModal();await load();render();}catch(e){error(e);}
+          };
+        }
+        if(replace)replace.onclick=async()=>{
+          replace.disabled=true;
+          try{
+            const link=selection?.value?{action:'commit',targets:chosen(),token:proof}:null;
+            await api('workSupersede',root,work.id,text(),link);closeModal();await load();render();
+          }catch(e){error(e);}finally{replace.disabled=false;}
+        };
         dialog.querySelectorAll('[data-spec-file]').forEach(button=>button.onclick=async()=>{
           try{const file=await api('specRead',root,work.id,button.dataset.specFile);dialog.querySelector('#work-document').innerHTML=file.text?chatMarkdownHTML(file.text):'<p class="muted">Документ ещё не подготовлен.</p>';}catch(e){error(e);}
         });
@@ -172,6 +237,8 @@
   }
 
   render=function(){
+    const previousPanel=document.querySelector('.inline-requests');
+    if(previousPanel&&previousPanel.dataset.inboxRoot)inlineState.set(previousPanel.dataset.inboxRoot,previousPanel.open);
     const focused=document.activeElement;
     const focus=focused?.id?.startsWith('decision-')?{id:focused.id,start:focused.selectionStart,end:focused.selectionEnd}:null;
     baseRender();
@@ -188,17 +255,24 @@
       const layout=$('.orchestration-main > .chat-layout');
       if(layout&&!layout.hidden&&data.decisions.length){
         layout.querySelector('#agent-question-card')?.remove();
-        const container=document.createElement('div');container.className='inbox-container';const ids=new Set(data.decisions.map(decision=>decision.id));
-        if([...ids].some(id=>!seenDecisions.get(root)?.has(id)))inlineState.set(root,true);
-        seenDecisions.set(root,ids);
-        container.innerHTML='<details class="inline-requests" '+(inlineState.get(root)!==false?'open':'')+'><summary>Нужны твои решения <span class="badge">'+data.decisions.length+'</span></summary>'+inboxHTML(data.decisions)+'</details>';
-        container.querySelector('details').ontoggle=event=>inlineState.set(root,event.target.open);
+        const container=document.createElement('div');container.className='inbox-container';
+        const important=d=>d.kind==='permission'||d.kind==='approval'||d.answerDelivery?.status==='unknown';
+        const current=data.decisions.find(d=>drafts.has(root+':'+d.id));
+        const first=current||data.decisions.find(important)||data.decisions.find(d=>d.kind!=='plan')||data.decisions[0];
+        const more=data.decisions.length-1;
+        const expanded=inlineState.get(root)??true;
+        container.innerHTML='<details class="inline-requests" '+(expanded?'open':'')+'><summary>Запросы ко мне <span class="badge">'+data.decisions.length+'</span></summary>'+
+          (more?'<button type="button" class="secondary" data-all-requests>Ещё '+more+' · Показать все запросы</button>':'')+decisionHTML(first,true)+'</details>';
+        container.querySelector('details').dataset.inboxRoot=root;
+        container.querySelector('details').ontoggle=event=>{if(container.isConnected)inlineState.set(root,event.target.open);};
+        const all=container.querySelector('[data-all-requests]');
+        if(all)all.onclick=()=>navigate('requests',state.project);
         const messages=layout.querySelector('.chat-messages');messages.before(container);
       }
       const tabs=$('.orchestration-tabs');
       if(tabs&&data.works.length){
         const strip=document.createElement('div');strip.className='work-strip';strip.setAttribute('aria-label','Направления в общем чате');
-        strip.innerHTML=data.works.filter(work=>!['done','superseded'].includes(work.status)).map(work=>'<button type="button" class="work-chip" data-work="'+esc(work.id)+'" data-status="'+esc(work.status)+'"><strong>'+esc(work.title)+'</strong><span>'+esc(work.waitReason || workStates[work.status])+' · '+esc(phases[work.phase])+'</span></button>').join('');
+        strip.innerHTML=data.works.filter(work=>!['done','superseded'].includes(work.status)).map(work=>'<button type="button" class="work-chip" data-work="'+esc(work.id)+'" data-status="'+esc(work.attention==='dependency'?'dependency':work.status)+'"><strong>'+esc(work.title)+'</strong><span>'+esc(workLabel(work,data))+' · '+esc(phases[work.phase])+'</span></button>').join('');
         const completed=data.works.filter(work=>['done','superseded'].includes(work.status));
         if(completed.length){
           const history=document.createElement('button');history.type='button';history.className='work-history-button secondary';history.textContent='Завершённые · '+completed.length;
@@ -233,14 +307,15 @@
   };
 
   window.desk.on('orchestration',event=>{if(event.root===state.project?.root)load();});
-  setInterval(load,1500);
+  setInterval(()=>{if(Date.now()>=nextPoll)load();},1500);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)load();});
 })();
 (() => {
   const baseRender=render, histories=new ViewCache(2), loading=new Set();
   let lastWorker=null;
   function key(root,id){return root+':'+id;}
   function renderOlder(entries) {
-    return entries.map(message=>'<article class="message '+esc(message.role)+'" data-worker-message="'+esc(message.id)+'"><div class="role">'+esc(message.role==='user'?'Ты / оркестратор':message.role==='assistant'?'Исполнитель':'Система')+'</div><div class="chat-markdown message-text">'+chatMarkdownHTML(message.text)+'</div>'+
+    return entries.map(message=>'<article class="message '+esc(message.role)+'" data-worker-message="'+esc(message.id)+'"><div class="role">'+esc(message.role==='user'?'Ты / оркестратор':message.role==='assistant'?'Исполнитель':'Система')+'</div><div class="chat-markdown message-text">'+chatMarkdownHTML(message.text,message.role)+'</div>'+
       (message.truncated?'<button class="secondary" data-worker-full="'+esc(message.id)+'">Читать полностью</button>':'')+'</article>').join('');
   }
   render=function(){

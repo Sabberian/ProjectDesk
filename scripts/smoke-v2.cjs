@@ -21,9 +21,10 @@ const env={...process.env,PROJECT_DESK_TEST_IN_PROCESS:'1',PROJECT_DESK_USER_DAT
 const launch=process.argv.includes('--packaged')?{executablePath:path.join(require('./package-location.cjs'),'ProjectDesk.exe'),args:[]}:{args:[path.join(__dirname,'..')]};
 (async()=>{
   let app=await electron.launch({...launch,env}),page=await app.firstWindow();const errors=[];
-  page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
+  page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept().catch(()=>{}));page.setDefaultTimeout(12000);
   try{
-    await page.locator('.project-card').click();
+    await page.locator('[data-portfolio-project]').filter({hasText:project.name}).click();
+    await page.locator('[data-nav=overview]').click();
     await page.getByText('Точка продолжения',{exact:true}).waitFor();
     await page.getByText('Сравнить изменения',{exact:true}).click();await page.locator('.comparison').waitFor();
     assert.match(await page.locator('.comparison').innerText(),/Мир острова/);
@@ -40,11 +41,11 @@ const launch=process.argv.includes('--packaged')?{executablePath:path.join(requi
     await page.locator(`[data-restore-trash="${trashed.id}"]`).click();await page.locator(`[data-restore-trash="${trashed.id}"]`).waitFor({state:'detached'});assert.equal(s.text('files/deleted.txt'),'Вернуть меня');
     await page.screenshot({path:path.join(work,'daily-history.png')});
     await page.getByRole('button',{name:'Обзор проекта',exact:true}).click();await page.locator(`[data-approve="${request.requestId}"]`).click();await page.locator(`[data-approve="${request.requestId}"]`).waitFor({state:'detached'});assert.match(s.text('notes/Видение.md'),/Новое видение/);
-    await page.getByRole('button',{name:'Заметки и контекст',exact:true}).click();await page.locator('[data-doc="notes/Видение.md"]').click();await page.locator('#doc-mode').click();await page.locator('#doc-editor').fill('Мой черновик');s.writeDocument('notes/Видение.md','Изменено вне приложения');await page.locator('#save-document').click();await page.getByRole('status').filter({hasText:'Документ изменён'}).waitFor();assert.equal(s.text('notes/Видение.md'),'Изменено вне приложения');
-    await page.locator('#toast').evaluate(el=>el.textContent='');await page.getByRole('button',{name:'▱ reference.html',exact:true}).click();await page.getByRole('status').filter({hasText:'Документ изменён'}).waitFor();assert.equal(s.text('notes/Видение.md'),'Изменено вне приложения');assert.equal(await page.locator('#doc-editor').inputValue(),'Мой черновик');
+    await page.getByRole('button',{name:'Заметки и контекст',exact:true}).click();await page.locator('[data-doc="notes/Видение.md"]').click();await page.locator('#doc-mode').click();await page.locator('#doc-editor').fill('Мой черновик [Эскиз](files/reference.html)');s.writeDocument('notes/Видение.md','Изменено вне приложения');await page.locator('#save-document').click();await page.getByRole('status').filter({hasText:'Документ изменён'}).waitFor();assert.equal(s.text('notes/Видение.md'),'Изменено вне приложения');
+    await page.locator('#toast').evaluate(el=>el.textContent='');await page.getByRole('button',{name:'▱ reference.html',exact:true}).click();await page.getByRole('status').filter({hasText:'Документ изменён'}).waitFor();assert.equal(s.text('notes/Видение.md'),'Изменено вне приложения');assert.equal(await page.locator('#doc-editor').inputValue(),'Мой черновик [Эскиз](files/reference.html)');
     await page.getByRole('button',{name:'Обзор проекта',exact:true}).click();await page.locator('#resume-draft').click();assert.match(await page.locator('#chat-input').inputValue(),/Выбрать персонажа/);assert.equal(s.snapshot().chat.length,0);
-    await app.close();app=await electron.launch({...launch,env});page=await app.firstWindow();await page.locator('.project-card').click();await page.getByRole('button',{name:'Чат с агентом',exact:true}).click();assert.match(await page.locator('#chat-input').inputValue(),/Выбрать персонажа/);assert.equal(s.text('files/code.lua'),'return 1');
+    await app.close();app=await electron.launch({...launch,env});page=await app.firstWindow();await page.locator('[data-portfolio-project]').filter({hasText:project.name}).click();await page.getByRole('button',{name:'Чат с агентом',exact:true}).click();assert.match(await page.locator('#chat-input').inputValue(),/Выбрать персонажа/);assert.equal(s.text('files/code.lua'),'return 1');
     await page.setViewportSize({width:1000,height:720});await page.locator('#history-nav').click();await page.screenshot({path:path.join(work,'daily-small.png')});
     assert.deepEqual(errors,[]);console.log('DAILY_WORK_SMOKE_OK',root);
-  }catch(e){console.log(await page.locator('body').innerText());await page.screenshot({path:path.join(work,'daily-failure.png')});throw e;}finally{await app.close();}
+  }catch(e){console.error(e);console.log(await page.locator('body').innerText());await page.screenshot({path:path.join(work,'daily-failure.png')});await app.evaluate(({app})=>app.exit(1)).catch(()=>{});throw e;}finally{await app.close().catch(()=>{});}
 })().catch(e=>{console.error(e);process.exitCode=1;});

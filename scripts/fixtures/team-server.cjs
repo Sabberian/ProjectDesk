@@ -30,6 +30,10 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
       fs.appendFileSync(process.env.DESK_TEAM_LOG,JSON.stringify({pid:process.pid,taskId,thread,input:p.input?.[0]?.text,images:p.input?.filter(i=>i.type==='localImage'),attachmentReads})+'\n');
       notify('turn/started',{threadId:thread,turn:{id:turn}});
       notify('item/started',{threadId:thread,item:{type:'mcpToolCall',server:'project_desk',tool:taskId?'task_read':'team_state'}});
+      if(taskId&&control().monitorProbe===taskId){
+        for(const totalTokens of [100,100100])notify('thread/tokenUsage/updated',{threadId:thread,turnId:turn,tokenUsage:{total:{totalTokens}}});
+        for(let i=0;i<2;i++)notify('item/completed',{threadId:thread,turnId:turn,item:{id:randomUUID(),type:'mcpToolCall',tool:'file_read',status:'failed',error:{message:'do-not-forward-test-data'}}});
+      }
       if(!taskId)setTimeout(()=>{if(turn){notify('turn/completed',{threadId:thread,turn:{id:turn,status:'completed'}});turn=null;}},100);
       break;
     case 'turn/interrupt':

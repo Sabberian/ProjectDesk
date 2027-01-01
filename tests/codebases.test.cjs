@@ -49,3 +49,72 @@ test('background repository operations keep service callbacks and acceptance in 
  const {repo,a,stores}=fixture(t),{CodebaseService}=require('../lib/codebase-service.cjs');const service=new CodebaseService({store:root=>stores.get(root)});t.after(()=>service.close());const attaching=service.attach(a.root,repo);assert.equal(service.pending.has(a.root),true);await attaching;assert.equal(service.pending.size,0);
  fs.writeFileSync(a.resolve('files/codebase/main.txt'),'background result');const proposal=await service.propose(a.root,'background-work',[{path:'main.txt',sha256:sha('background result')}]);let checked=0;await service.integrate(a.root,proposal.id,workId=>{assert.equal(workId,'background-work');assert.equal(service.pending.has(a.root),true);checked++;});assert.equal(checked,1);assert.equal(fs.readFileSync(path.join(repo,'main.txt'),'utf8'),'background result');assert.equal((await service.state(a.root,{inspect:true})).stale,true);await service.sync(a.root);assert.equal((await service.context(a.root)).stale,false);
 });
+
+test('release metadata diagnoses the actual pinned base and catches damaged runtime inputs',t=>{
+ const {folder,a}=fixture(t),base=require('../lib/release-base.cjs');
+ const runtime=path.join(folder,'runtime'),pack={name:'project-desk',version:'3.0.60'};
+ const revision='a'.repeat(40);
+ fs.mkdirSync(runtime);fs.mkdirSync(a.resolve('files/codebase'),{recursive:true});
+ for(const name of ['package.json','engine.cjs','mcp.cjs','desktop.cjs','lib/store.cjs','lib/orchestrator.cjs','lib/builds.cjs','ui/app.js']){
+   fs.mkdirSync(path.dirname(path.join(runtime,name)),{recursive:true});
+   fs.writeFileSync(path.join(runtime,name),JSON.stringify(pack));
+ }
+ fs.writeFileSync(a.resolve('files/codebase/package.json'),JSON.stringify(pack));
+ const manifest=base.create(runtime,revision);
+ fs.writeFileSync(path.join(runtime,'release-base.json'),JSON.stringify(manifest));
+ const data={repo:{head:revision},files:manifest.files},view=()=>base.assess(a,data,()=>base.installed(runtime));
+ assert.equal(view().status,'matched');
+ data.repo.head='b'.repeat(40);assert.equal(view().status,'different');
+ assert.throws(()=>base.check(a,data,['files/codebase/lib/a.cjs'],()=>base.installed(runtime)),/Выберите чистую копию/);
+ base.check(a,data,['files/codebase-not-a-match']);
+ fs.writeFileSync(path.join(runtime,'engine.cjs'),'changed');assert.equal(view().status,'unknown');
+});
+test('switch repositories only at the release commit, retaining previous mirror and task history', {skip:process.platform!=='win32'},async t=>{
+ const {folder,a,repo,manager}=fixture(t),other=path.join(folder,'other');
+ await manager.attach(a.root,repo);const prev=manager.state(a.root).base;
+ const task=a.saveTask({title:'History',execution:{writePaths:['files/codebase/main.txt']}});fs.mkdirSync(other);git.git(other,['init','-b','main']);
+ fs.writeFileSync(path.join(other,'main.txt'),'next\n');git.git(other,['add','.']);git.git(other,['commit','-m','next']);
+ const revision=git.identify(other).head;
+ await assert.rejects(manager.sync(a.root,other),/точным коммитом/);
+ t.mock.method(require('../lib/release-base.cjs'),'assess',()=>({revision}));
+ const file=a.resolve('files/codebase/main.txt'),old=fs.readFileSync(file);
+ fs.writeFileSync(file,'edited');await assert.rejects(manager.sync(a.root,other),/изменена/);
+ assert.equal(fs.readFileSync(file,'utf8'),'edited');fs.writeFileSync(file,old);
+ await manager.sync(a.root,other);
+ assert.equal(manager.state(a.root).base,revision);assert.equal(manager.read(a.root).previousBases[0].head,prev);
+ assert.equal(a.task(task.id).title,'History');
+ const data=manager.read(a.root),summary=manager.state(a.root,{inspect:true}).releasePlan;
+ assert.equal(summary.affected,1);assert.equal(summary.steps[0].taskId,task.id);
+ const scope=['files/codebase/main.txt'],goal={baseline:[{path:scope[0],hash:sha(old)}]};
+ const {assertBaseline}=require('../lib/release-base.cjs');
+ assert.throws(()=>assertBaseline(data,goal,scope),/прежней базе/);
+ assertBaseline(data,goal,['files/codebase/other.txt']);
+ goal.baseline[0].hash=data.files[0].sha256;assertBaseline(data,goal,scope);
+ assert.ok(fs.readdirSync(a.resolve('.history/codebases')).some(x=>x.startsWith('previous-')));
+});
+
+test('two projects deliver disjoint proposals from one base through the repository queue',{skip:process.platform!=='win32'},async t=>{
+ const {repo,a,b,manager}=fixture(t);
+ await manager.attach(a.root,repo);await manager.attach(b.root,repo);
+ const proposals=[];
+ for(const [s,name] of [[a,'one.txt'],[b,'two.txt']]){
+  fs.writeFileSync(s.resolve('files/codebase/'+name),name);
+  proposals.push(await manager.propose(s.root,name,[{path:name,sha256:sha(name)}]));
+ }
+ assert.equal(proposals[0].base,proposals[1].base);
+ const results=await Promise.all([a,b].map((s,i)=>manager.integrate(s.root,proposals[i].id,()=>{})));
+ for(const name of ['one.txt','two.txt'])assert.equal(fs.readFileSync(path.join(repo,name),'utf8'),name);
+ const transfers=results.filter(p=>p.transfer);
+ assert.equal(transfers.length,1);assert.equal(transfers[0].transfer.requiresCombinedTest,true);
+ assert.equal(git.identify(repo).head,transfers[0].transfer.commit);
+ assert.equal(git.git(repo,['status','--porcelain']),'');
+});
+test('recheck rejects changed file and preserves dirty checkout',{skip:process.platform!=='win32'},async t=>{
+ const {repo,a,manager}=fixture(t);await manager.attach(a.root,repo);
+ fs.writeFileSync(a.resolve('files/codebase/main.txt'),'mine');
+ const p=await manager.propose(a.root,'work',[{path:'main.txt',sha256:sha('mine')}]);
+ fs.writeFileSync(path.join(repo,'main.txt'),'theirs');
+ git.git(repo,['commit','-am','other']);
+ await assert.rejects(manager.integrate(a.root,p.id,()=>{}),/Конфликт: main.txt/);
+ assert.equal(fs.readFileSync(path.join(repo,'main.txt'),'utf8'),'theirs');
+});

@@ -4,8 +4,11 @@ const version=require('../package.json').version,root=path.join(__dirname,'..'),
 const guid='7e644485-f5f8-43c3-9c0b-c57e0b5f9dca';
 function nsisEscape(s){return s.replaceAll('$','$$').replaceAll('"','$\\"').replaceAll('/','\\');}
 function manifest(dir,relative='',files=[],dirs=[]){for(const f of fs.readdirSync(path.join(dir,relative),{withFileTypes:true})){const p=path.posix.join(relative,f.name);if(f.isSymbolicLink())throw Error('Links are not allowed in installer payload');if(f.isDirectory()){dirs.push(p);manifest(dir,p,files,dirs);}else files.push(p);}return {files,dirs};}
-async function installer({builder=require('electron-builder'),electronVersion}={}){
-  const {build,Platform,Arch}=builder;
+async function installer({builder,electronVersion,profile}={}){
+  const native=require('./smoke-readonly-source.cjs');
+  const verify=()=>profile==='ui-30103'?require('./ui-delivery.cjs').verify():profile==='work17-release'?require('./work17-delivery.cjs').verify():native.checkInstaller(profile);
+  const before=await verify();
+  const {build,Platform,Arch}=builder??require('electron-builder');
   if(!fs.existsSync(path.join(appDir,'ProjectDesk.exe')))throw Error('Сначала выполните npm run pack');
   const payload=manifest(appDir),scratch=path.resolve(root,'.work/installer-'+version);fs.mkdirSync(scratch,{recursive:true});
   const include=path.join(scratch,'preserve-data.nsh');
@@ -15,10 +18,11 @@ async function installer({builder=require('electron-builder'),electronVersion}={
   process.env.CSC_IDENTITY_AUTO_DISCOVERY='false';process.env.ELECTRON_BUILDER_COMPRESSION_LEVEL='1';
   const output=path.join(root,'dist/installers/v'+version);
   await build({targets:Platform.WINDOWS.createTarget('nsis',Arch.x64),prepackaged:appDir,publish:'never',config:{...(electronVersion?{electronVersion}:{}),appId:'io.projectdesk.desktop',productName:'Project Desk',directories:{app:root,output},compression:'normal',win:{icon:'assets/app.ico',executableName:'ProjectDesk',signAndEditExecutable:false},nsis:{guid,packElevateHelper:false,oneClick:false,perMachine:false,allowElevation:false,allowToChangeInstallationDirectory:false,createDesktopShortcut:true,createStartMenuShortcut:true,shortcutName:'Project Desk',runAfterFinish:false,deleteAppDataOnUninstall:false,differentialPackage:false,installerLanguages:['ru_RU','en_US'],displayLanguageSelector:false,include,artifactName:'ProjectDesk-Setup-${version}.exe'}}});
+  if(!(await verify()).equals(before))throw Error('Installer input changed');
   const installer=path.join(output,`ProjectDesk-Setup-${version}.exe`),checksum=require('../lib/backups.cjs').digest(installer);
   fs.writeFileSync(path.join(output,'SHA256SUMS.txt'),checksum+'  '+path.basename(installer)+'\n');
   console.log('Installer:',installer);
   return installer;
 }
-if(require.main===module)installer().catch(e=>{console.error(e);process.exitCode=1;});
+if(require.main===module)installer({profile:process.argv.length===3&&process.argv[2]==='--ui-30103'?'ui-30103':process.argv.length===3&&process.argv[2]==='--host-only'?'host-only':process.argv.length===3&&process.argv[2]==='--work17-release'?'work17-release':null}).catch(e=>{console.error(e);process.exitCode=1;});
 module.exports={installer};

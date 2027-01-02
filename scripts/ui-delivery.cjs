@@ -1,5 +1,5 @@
 'use strict';
-// A queue and UI patch on the published native image. Never compile, replace or
+// A UI patch on the published native image. Never compile, replace or
 // reauthorize a native component. A different baseline needs its own release.
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path');
@@ -9,9 +9,9 @@ const {hash}=require('../lib/runner-receipts.cjs');
 const {create,installed}=require('../lib/release-base.cjs');
 const smoke=require('./smoke-readonly-source.cjs');
 const root=path.dirname(__dirname);
-const base='30f2c2726fc30f19a2b679739e2bbb91c47f0b15';
-const previousHash='bf951b0040110177cb5e445fd53fbdfd4a5247dc40b0e7f614af13d480304283';
-const from='3.0.104',to='3.0.105';
+const base='6aa01493b56b09dc6655d23a71d1ebaea3b13ce1';
+const previousHash='c0441af7142df7ad104422f2245a98744feeed9b89a33cbe7c8d74335ff5c93c';
+const from='3.0.105',to='3.0.106';
 const previous=path.join(root,'dist','v'+from,'ProjectDesk-win32-x64');
 const git=(...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8'}).trim();
 function patchMetadata(bytes,lock=false){
@@ -33,7 +33,7 @@ function verify(prepare=false){
  const revision=git('rev-parse','HEAD');
  assert.equal(git('status','--porcelain','--untracked-files=no'),'');
  git('merge-base','--is-ancestor',base,revision);
- const allowed=new Set(['scripts/installer.cjs','scripts/ui-delivery.cjs','tests/ui-delivery.test.cjs','tests/outbox-ui.test.cjs']);
+ const allowed=new Set(['scripts/installer.cjs','scripts/ui-delivery.cjs','tests/ui-delivery.test.cjs']);
  const changed=git('diff','--name-only','--no-renames',base,revision).split('\n');
  for(const name of changed)assert(allowed.has(name)||/^ui\/[a-z0-9-]+\.(js|css|html)$/.test(name)||['package.json','package-lock.json'].includes(name),name);
  for(const name of ['package.json','package-lock.json']){

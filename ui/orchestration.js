@@ -66,7 +66,7 @@
     const fragments = Object.entries(data.fragments).map(([id,text]) => '<article class="message assistant" data-worker-message="'+esc(id)+'"><div class="role">Исполнитель</div><div class="chat-markdown message-text">'+chatMarkdownHTML(text)+'</div></article>').join('');
     const question = data.question || (!['running','starting'].includes(job.status) && chatTextQuestion(data.chat.findLast(m=>m.role==='assistant'||m.role==='user')?.role==='assistant' ? data.chat.findLast(m=>m.role==='assistant').text : ''));
     const questions = question?.questions || (question ? [question] : []);
-    return '<section class="worker-pane" aria-label="Чат исполнителя"><div class="worker-heading"><div><h2>'+esc(job.title)+'</h2><span class="small muted">'+esc(labels[job.status])+' · отдельный чат'+'</span></div><button class="secondary" id="worker-stop">Остановить</button></div>'+
+    return '<section class="worker-pane" aria-label="Чат исполнителя"><div class="worker-heading"><div><h2>'+taskReference(job.taskId,job.title)+'</h2><span class="small muted">'+esc(labels[job.status])+' · отдельный чат'+'</span></div><button class="secondary" id="worker-stop">Остановить</button></div>'+
       '<div class="worker-messages" data-scroll-scope="'+esc(id)+'">'+messages+fragments+'</div><p class="small muted" role="status">'+esc(data.activity?.text || job.reason || '')+'</p>'+
       (data.turnHealth?'<p class="small muted">'+esc(new Date(data.turnHealth.at).toLocaleString('ru-RU')+' · '+data.turnHealth.summary+' · '+id.slice(0,8))+'</p>':'')+
       (job.inbox.length ? '<p class="small muted">Сообщений для следующего шага: '+job.inbox.length+'</p>' : '')+

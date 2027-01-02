@@ -55,9 +55,9 @@ const wait=async(fn,label)=>{const end=Date.now()+25000;while(Date.now()<end){if
   const main=turns.find(x=>!x.taskId&&x.pid);assert.ok(!alive.includes(main.pid),'idle chat process exited');
   await api('chat',store.root,'Resume this conversation');await wait(async()=>!(await api('memoryState')).agents.busy,'main chat resume');
   const resumed=fs.readFileSync(log,'utf8').trim().split(/\r?\n/).map(x=>JSON.parse(x)).filter(x=>!x.taskId&&x.pid).at(-1);assert.equal(resumed.thread,main.thread);assert.notEqual(resumed.pid,main.pid);
-  await page.locator('[data-nav=settings]').click();await page.locator('#memory-refresh').click();
+  await page.locator('[data-nav=settings]').click();await page.locator('#resource-memory > details > summary').click();await page.locator('#memory-refresh').click();
   await page.locator('#resource-memory').getByText(/Служба:/).waitFor();
-  await page.locator('#memory-processes').click();await page.locator('#resource-memory').getByText(/Служба и дочерние процессы:/).waitFor();
+  await page.locator('#memory-processes').click();await page.locator('#resource-memory').getByText(/Всего в измеренных процессах/).waitFor();
   await page.locator('#resource-memory').screenshot({path:path.join(home,'memory-panel.png')});
   assert.deepEqual(errors,[]);
   const report={ok:true,rounds,durationMs:Date.now()-startedAt,baseline,samples,createdProcesses:pids.length,remainingProcesses:alive.length,completedWorkerProcesses:workerPids.length};

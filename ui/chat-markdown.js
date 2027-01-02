@@ -23,6 +23,7 @@ function chatMarkdownHTML(text,role){
   if(status)return '<span class="muted" role="status">Браузер · '+esc(status[1])+'</span>';
  }
  const localLinks=new Map(),renderer=new marked.Renderer();
+ if(role!=='user')text=deskMessage(text);
  renderer.link=function(token){
   const local=chatLocalPath(token.href,state.project?.root);
   if(local===null)return marked.Renderer.prototype.link.call(this,token);
@@ -33,6 +34,7 @@ function chatMarkdownHTML(text,role){
  for(const a of fragment.querySelectorAll('a')){const href=a.getAttribute('href')||'';if(localLinks.has(href)){const local=localLinks.get(href);a.setAttribute('href','#');a.dataset.chatLocal=local;a.title='Показать в проводнике: '+local;}else if(/^https?:\/\//i.test(href)){a.setAttribute('href','#');a.dataset.chatExternal=href;a.title=href;}else a.replaceWith(document.createTextNode(a.textContent));}
  for(const img of fragment.querySelectorAll('img')){const src=img.getAttribute('src')||'';if(state.project&&/^files\//.test(src)&&!src.includes('\\')&&!src.includes(':')&&!src.split('/').includes('..')){img.src=fileUrl(src);img.loading='lazy';}else img.replaceWith(document.createTextNode(img.alt||'Изображение'));}
  for(const table of fragment.querySelectorAll('table')){const wrapper=document.createElement('div');wrapper.className='chat-table-scroll';wrapper.tabIndex=0;wrapper.setAttribute('role','region');wrapper.setAttribute('aria-label','Таблица в сообщении');table.replaceWith(wrapper);wrapper.append(table);}
+ if(role!=='user')linkTaskNames(fragment);
  const container=document.createElement('div');container.append(fragment);return container.innerHTML;
 }
 document.addEventListener('click',e=>{

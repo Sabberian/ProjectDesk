@@ -3,11 +3,16 @@ const profile=path.resolve(__dirname,'../.work/service-'+randomUUID()),s=new Sto
 async function wait(fn,label){const until=Date.now()+30000;while(Date.now()<until){if(await fn())return;await new Promise(r=>setTimeout(r,150));}throw Error('Service timeout: '+label);}
 (async()=>{const executable=process.env.DESK_SERVICE_INSTALLED,options=executable?{executablePath:executable,args:[]}:{args:[path.join(__dirname,'..')]};let app=await electron.launch({...options,env}),page=await app.firstWindow();const api=(name,...args)=>page.evaluate(({name,args})=>window.desk.invoke(name,...args),{name,args});try{await page.locator('#global-orchestrator-nav').waitFor();const initial=await api('serviceStatus');assert.equal(initial.background,true);await page.locator('#runtime-nav').click();await page.locator('[data-priority]').waitFor();await page.locator('[data-priority]').selectOption('4');await page.locator('#runtime-max').selectOption('2');
 await wait(async()=> (await api('runtimeOverview')).budget===2,'budget committed');
+await page.locator('#worker-mb').fill('2048');
+await page.locator('#worker-budget button').click();
+await wait(async()=> (await api('runtimeOverview')).memory.workerBudgetMB===2048,'save worker budget');
+await page.locator('[data-expand="reserve"] summary').click();
 await page.locator('#ram-number').fill('4096');
 
 assert.equal(await page.locator('#ram-slider').inputValue(),'4096');
 await page.locator('#ram-form button').click();
 await wait(async()=> (await api('runtimeOverview')).memory.floorMB===4096,'save memory minimum');
+await page.locator('[data-expand^="rules-"] summary').first().click();
 await page.locator('[data-skip-editors]').first().check();
 await wait(async()=> (await api('runtimeOverview')).projects[0].skipEditors===true,'save project editor preference');
 const weekly=page.locator('[data-weekly]').first();

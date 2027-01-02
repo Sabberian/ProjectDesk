@@ -775,7 +775,7 @@ app.whenReady().then(async()=>{
   orchestration=new Orchestrator({
     auditDeferral:root=>liveAudit.defer(observers.get(settings.projects.find(p=>p.root===root)?.id)),
     heavyCapacity:()=>resourceMonitor.heavyCapacity(),
-    resources:()=>{const snapshot=resourceMonitor.snapshot();return {...snapshot,floorMB:require('./lib/memory-admission.cjs').status(snapshot,settings.memoryFloorMB).floorMB};},priority:root=>settings.projectPriorities?.[root]||2,globalLimit:()=>settings.globalMaxAgents||4,
+    resources:()=>{const snapshot=resourceMonitor.snapshot();return {...snapshot,workerBudgetMB:settings.workerBudgetMB||0,floorMB:require('./lib/memory-admission.cjs').status(snapshot,settings.memoryFloorMB).floorMB};},priority:root=>settings.projectPriorities?.[root]||2,globalLimit:()=>settings.globalMaxAgents||4,
     supervise:drainSupervisor,
     reviewPending:(root,reviewId)=>{
       const state=pipeline.state(root),id='review-report-'+reviewId;
@@ -2013,7 +2013,14 @@ async function portfolioAction(data){
  }
  throw Error('Неизвестная операция');
 }
-handle('portfolioState',portfolioState);
+handle('portfolioState',filter=>{
+ const view=portfolioState(filter);
+ for(const p of view.projects)if(!p.error&&!p.closedAt){
+   try{p.taskLinks=database.taskTitles(p.root);}
+   catch{p.taskLinks=[];}
+ }
+ return view;
+});
 const {localDay}=require('./lib/daily-desk.cjs');
 const dailyFile=()=>path.join(coordinatorRoot,'.orchestrator','daily.json');
 const dailyDefaults={notifications:true,morning:'09:00',evening:'18:00'};
@@ -2200,7 +2207,8 @@ handle('briefList',(root,filter)=>store(root).briefList(filter));
 handle('briefSave',(root,data)=>store(root).briefSave(data,'user'));
 handle('briefVerify',(root,p,hash)=>store(root).briefVerify(p,hash));
 handle('taskOverview',(filter={})=>{const view=require('./lib/task-status.cjs'),rows=[],errors=[];for(const p of settings.projects)try{const host=store(p.root),items=host.taskSummaries(),queue=orchestration.snapshot(p.root),rs=reviews.state(p.root);rows.push(...view.projectTasks(p,items,queue,{matches:require('./lib/accepted-tasks.cjs').matches(host,items,queue,rs.acceptances),runs:rs.runs,activity:id=>agents.get(sessionKey(p.root,id))?.activity?.at}));}catch(e){errors.push({projectId:p.id,project:p.name,error:e.message});}return {...view.page(rows,filter),errors};});
-handle('runtimeOverview',()=>({memory:require('./lib/memory-admission.cjs').status(resourceMonitor.snapshot(),settings.memoryFloorMB),service:{pid:process.pid,background:!inProcess},budget:settings.globalMaxAgents||4,projects:settings.projects.map(p=>{
+handle('runtimeOverview',()=>({memory:{...require('./lib/memory-admission.cjs').status(resourceMonitor.snapshot(),settings.memoryFloorMB),
+ workerBudgetMB:settings.workerBudgetMB||0,reservedMB:require('./lib/memory-admission.cjs').reserved(orchestration.running())},service:{pid:process.pid,background:!inProcess},budget:settings.globalMaxAgents||4,projects:settings.projects.map(p=>{
  const flow=pipeline.state(p.root),queue=orchestration.state(p.root),runtime=json(store(p.root).resolve('chats/runtime.json'),{});
  const summary=require('./lib/portfolio-summary.cjs').summarize(p,flow,queue,runtime,agents.get(p.root)?.activity?.text);
  return {id:p.id,name:p.name,closedAt:p.closedAt||null,root:p.root,priority:settings.projectPriorities?.[p.root]||2,
@@ -2257,6 +2265,10 @@ function configureRuntime(root,options){
    settings.weeklyRules??={};
    if(rule)settings.weeklyRules[root]=rule;else delete settings.weeklyRules[root];
    saveSettings();send('orchestration',{root});return true;
+ }
+ if(options.workerBudgetMB!==undefined){
+   if(root||Object.keys(options).length!==1)throw Error('Бюджет исполнителей задаётся для всех проектов сразу');
+   settings.workerBudgetMB=require('./lib/memory-admission.cjs').budget(options.workerBudgetMB,resourceMonitor.snapshot().totalMB);
  }
  if(options.memoryFloorMB!==undefined){
    if(root||Object.keys(options).length!==1)throw Error('Порог памяти настраивается отдельно для всей очереди');

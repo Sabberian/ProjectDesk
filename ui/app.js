@@ -9,7 +9,7 @@ try{state.draft=JSON.parse(localStorage.getItem('drafts')||'{}');}catch{}
 function saveDrafts(){localStorage.setItem('drafts',JSON.stringify(state.draft));}
 window.addEventListener('beforeunload',e=>{saveDrafts();if(state.docDirty){e.preventDefault();e.returnValue=false;}});
 let toastTimer;let navigationVersion=0;
-function toast(text){$('#toast').textContent=text;$('#toast').style.display='block';clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').style.display='none',4500);}
+function toast(text){$('#toast').textContent=deskMessage(text);$('#toast').style.display='block';clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').style.display='none',4500);}
 function error(e){toast(e.message||String(e));}
 function options(map,selected){return Object.entries(map).map(([k,v])=>`<option value="${esc(k)}" ${k===selected?'selected':''}>${esc(v)}</option>`).join('');}
 function quotaWindows(){return QuotaFormat.windows(state.limits);}

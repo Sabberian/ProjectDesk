@@ -104,8 +104,15 @@ h2 { font-weight: 580; }
 .composer-settings { border-top: 1px solid #3c4242; margin-top: 10px; padding-top: 3px; }
 details > summary { cursor: pointer; list-style: none; }
 details > summary::-webkit-details-marker { display: none; }
-details > summary::after { content: '⌄'; color: var(--muted); margin-left: auto; line-height: 1; }
-details[open] > summary::after { content: '⌃'; }
+details > summary::after {
+ content:"";display:inline-block;flex:0 0 16px;width:16px;height:16px;
+ margin-inline-start:8px;vertical-align:middle;background:currentColor;opacity:.78;
+ mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='m5 7.5 5 5 5-5' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/contain no-repeat;
+ transition:transform .15s ease;
+}
+details[open] > summary::after {transform:rotate(180deg)}
+details > summary:hover::after {opacity:1}
+@media (forced-colors:active){details > summary::after {background:ButtonText;forced-color-adjust:none}}
 .composer-settings > summary { display: flex; align-items: center; color: #bbc4c0; font-size: 11px; padding: 6px 0; min-height: 28px; }
 .composer-settings .model-controls, .composer-settings .permission-controls { padding: 12px 0 6px; border: 0; margin: 0; }
 .composer-settings select { width: auto; max-width: 100%; }

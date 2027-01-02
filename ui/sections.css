@@ -95,3 +95,56 @@
 }
 .content label.setting-row > input[type=checkbox] {margin:0;width:18px;height:18px}
 @media(max-width:1050px){.sidebar .project-nav-name {display:none}}
+
+/* Resource settings and inline task navigation */
+.content .runtime-more {margin-block:12px}
+.content .runtime-more>summary {cursor:pointer;font-weight:600;line-height:1.5;padding:11px 0;color:var(--text)}
+.content .runtime-project>.runtime-more {border-top:1px solid var(--line);margin:14px 0 0}
+.content .runtime-project>.runtime-more:not([open]) + .toolbar {margin-top:8px}
+.content .runtime-more label:has(>input[type=checkbox]),.content .runtime-service label:has(>input[type=checkbox]),.content .setting-box label:has(>input[type=checkbox]:first-child) {
+ display:flex;align-items:flex-start;gap:12px;line-height:1.5;cursor:pointer;margin:0;padding:12px 0;
+}
+.content .runtime-more label>input[type=checkbox],.content .runtime-service label>input[type=checkbox],.content .setting-box label>input[type=checkbox] {
+ flex:0 0 18px;width:18px;height:18px;min-height:18px;max-width:18px;accent-color:var(--accent);margin:2px 0 0;
+}
+.runtime-more label small {display:block;color:var(--muted);font-size:13px;margin-top:3px;max-width:68ch}
+.content .runtime-more label:has(>input[type=checkbox]):hover {color:var(--accent)}
+.runtime-service.runtime-more {padding-block:8px}
+.runtime-service.runtime-more[open] {padding-bottom:18px}
+.content .worker-cap .toolbar,.content #ram-form .toolbar {display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.content #worker-mb,.content #ram-number {max-width:175px;width:100%;margin:0;font-variant-numeric:tabular-nums}
+#reserved-memory {color:var(--accent);font-variant-numeric:tabular-nums}
+.content .runtime-service button[hidden] {display:none}
+.content .runtime-project,.content .runtime-service {padding-inline:clamp(14px,2vw,24px)}
+.content .runtime-heading {flex-wrap:wrap}
+.content .runtime-heading h2 {margin:0}
+.content .runtime-project .toolbar {gap:8px}
+a.task-reference,.chat-markdown a.task-reference {color:var(--accent);text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px;overflow-wrap:anywhere}
+a.task-reference:hover {color:var(--text)}
+a.task-reference:focus-visible, .runtime-more summary:focus-visible {outline:2px solid var(--accent);outline-offset:3px}
+.content .runtime-project .runtime-more>summary, .content .runtime-service.runtime-more>summary, .content .runtime-project [data-weekly]>summary {
+ display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;
+}
+.content .runtime-project .runtime-more label:has(>input[type=checkbox]) {color:var(--text);font-weight:500;align-items:flex-start}
+.content .runtime-project .runtime-more label small {font-weight:400}
+@media (forced-colors:none){
+.content .runtime-more label>input[type=checkbox],.content .runtime-service label>input[type=checkbox] {
+ appearance:none;box-sizing:border-box;flex:0 0 34px;width:34px;max-width:34px;height:20px;min-height:20px;border-radius:20px;border:1px solid var(--muted);background:var(--bg);padding:2px;cursor:pointer;margin:1px 0 0
+}
+.content :is(.runtime-more,.runtime-service) label>input[type=checkbox]::before {content:"";display:block;width:14px;height:14px;border-radius:50%;background:var(--muted)}
+.content :is(.runtime-more,.runtime-service) label>input[type=checkbox]:checked {background:var(--accent);border-color:var(--accent)}
+.content :is(.runtime-more,.runtime-service) label>input[type=checkbox]:checked::before {transform:translateX(14px);background:var(--bg)}
+.content :is(.runtime-more,.runtime-service) label>input[type=checkbox]:focus-visible {outline:2px solid var(--accent);outline-offset:3px}
+}
+.content .runtime-budget {display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:4px 0 16px}
+.content .runtime-budget :is(label,p) {margin:0}
+.content .runtime-budget #runtime-max {width:86px}
+.content .runtime-service.worker-cap h2 {margin-bottom:4px}
+.content .runtime-service.worker-cap p {margin-block:8px;line-height:1.5}
+.content .runtime-service.worker-cap {padding-block:18px}
+@media(min-width:1050px){
+ .content .runtime-service.worker-cap {display:grid;grid-template-columns:1fr minmax(290px,40%);gap:4px 22px;align-items:center}
+ .worker-cap #worker-budget {grid-area:1/2/4/3}
+ .worker-cap #worker-budget label {margin-top:0}
+ .worker-cap #worker-budget .small {max-width:45ch}
+}

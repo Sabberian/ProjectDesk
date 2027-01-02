@@ -6,7 +6,7 @@ function nsisEscape(s){return s.replaceAll('$','$$').replaceAll('"','$\\"').repl
 function manifest(dir,relative='',files=[],dirs=[]){for(const f of fs.readdirSync(path.join(dir,relative),{withFileTypes:true})){const p=path.posix.join(relative,f.name);if(f.isSymbolicLink())throw Error('Links are not allowed in installer payload');if(f.isDirectory()){dirs.push(p);manifest(dir,p,files,dirs);}else files.push(p);}return {files,dirs};}
 async function installer({builder,electronVersion,profile}={}){
   const native=require('./smoke-readonly-source.cjs');
-  const verify=()=>profile==='ui-30103'?require('./ui-delivery.cjs').verify():profile==='work17-release'?require('./work17-delivery.cjs').verify():native.checkInstaller(profile);
+  const verify=()=>profile==='desk-30105'?require('./ui-delivery.cjs').verify():profile==='work17-release'?require('./work17-delivery.cjs').verify():native.checkInstaller(profile);
   const before=await verify();
   const {build,Platform,Arch}=builder??require('electron-builder');
   if(!fs.existsSync(path.join(appDir,'ProjectDesk.exe')))throw Error('Сначала выполните npm run pack');
@@ -24,5 +24,5 @@ async function installer({builder,electronVersion,profile}={}){
   console.log('Installer:',installer);
   return installer;
 }
-if(require.main===module)installer({profile:process.argv.length===3&&process.argv[2]==='--ui-30103'?'ui-30103':process.argv.length===3&&process.argv[2]==='--host-only'?'host-only':process.argv.length===3&&process.argv[2]==='--work17-release'?'work17-release':null}).catch(e=>{console.error(e);process.exitCode=1;});
+if(require.main===module)installer({profile:process.argv.length===3&&process.argv[2]==='--desk-30105'?'desk-30105':process.argv.length===3&&process.argv[2]==='--host-only'?'host-only':process.argv.length===3&&process.argv[2]==='--work17-release'?'work17-release':null}).catch(e=>{console.error(e);process.exitCode=1;});
 module.exports={installer};

@@ -8,7 +8,8 @@
  async function loadPortfolio(){if(loading||!state.coordinator||document.hidden||!central()||state.page!=='chat')return;loading=true;const started=Date.now();try{const next=await api('portfolioState');
   const onPortfolio=central()&&state.page==='chat';
   const signature=JSON.stringify([next.requests.length,onPortfolio&&next.projects.map(p=>
-    [p.id,p.name,p.priority,projectStatus(p),p.activity,p.pipeline?.works,p.team?.jobs.filter(j=>['running','starting'].includes(j.status)).length])]);
+    [p.id,p.name,p.priority,projectStatus(p),p.activity,p.taskLinks,p.pipeline?.works,p.team?.jobs.filter(j=>['running','starting'].includes(j.status)).length])]);
+  if(signature!==portfolioSignature)portfolioTasks=next.projects.flatMap(p=>(p.taskLinks||[]).map(t=>({...t,projectId:p.id})));
   portfolio=next;
   if(signature!==portfolioSignature&&!$('#modal').open){portfolioSignature=signature;requestLiveRender();}}catch(e){error(e);}finally{nextPortfolioPoll=Date.now()+Math.min(15000,Date.now()-started);loading=false;}}
  function openProject(id){const p=state.projects.find(p=>p.id===id);if(p)navigate('chat',p).catch(error);}
